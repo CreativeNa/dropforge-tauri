@@ -1304,6 +1304,8 @@ fn refresh_progress() -> Result<Value, String> {
         serde_json::to_string(&payload).map_err(|error| error.to_string())?,
     )
     .map_err(|error| error.to_string())?;
+    // инвентарь перечитан — набор глобальных дропов больше не актуален
+    reset_global_drops();
     Ok(payload)
 }
 
@@ -2319,6 +2321,8 @@ fn start_background(app: tauri::AppHandle) {
         let mut last_balance = std::time::Instant::now() - std::time::Duration::from_secs(86400);
         loop {
             std::thread::sleep(std::time::Duration::from_secs(30));
+            // кандидаты в локальные кампании: подтверждаем или отбрасываем
+            streak_resolve_local_drops();
             if last_balance.elapsed() >= std::time::Duration::from_secs(30 * 60) {
                 last_balance = std::time::Instant::now();
                 streak_touch_balances(2);
@@ -2530,7 +2534,7 @@ fn restore_local_drops_from_logs() {
     if LOCAL_DROPS_RESTORED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    prune_local_drops();
+    streak_resolve_local_drops();
     let Ok(text) = std::fs::read_to_string(log_file_path()) else {
         return;
     };
@@ -2850,6 +2854,32 @@ fn streak_mark_live(channel_id: &str, live: bool) {
     }
 }
 
+/// Сбрасывает набор глобальных дропов: после обновления инвентаря он устарел.
+fn reset_global_drops() {
+    *GLOBAL_DROPS.lock().unwrap() = None;
+}
+
+static LAST_FORCED_PROGRESS: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// Обновляет инвентарь вне очереди — чтобы понять, глобальный это дроп или нет.
+/// Не чаще раза в две минуты, сеть идёт в отдельном потоке.
+fn force_progress_refresh() {
+    {
+        let mut guard = LAST_FORCED_PROGRESS.lock().unwrap();
+        if let Some(at) = *guard {
+            if at.elapsed() < std::time::Duration::from_secs(120) {
+                return;
+            }
+        }
+        *guard = Some(std::time::Instant::now());
+    }
+    std::thread::spawn(|| {
+        let _ = refresh_progress();
+        reset_global_drops();
+        streak_resolve_local_drops();
+    });
+}
+
 /// Все id дропов, которые встречаются в глобальных кампаниях: прогресс из
 /// инвентаря плюс кэш каталога. Набор пересобирается раз в 10 минут.
 fn collect_global_drop_ids() -> std::collections::HashSet<String> {
@@ -2902,58 +2932,93 @@ fn known_global_drop(drop_id: &str) -> bool {
 }
 
 /// Выкидывает ложные локальные кампании, которые могли записаться раньше.
-fn prune_local_drops() {
-    let logins: Vec<String> = {
+/// Разрешает кандидатов в локальные кампании: дроп сначала попадает в
+/// localDropPending и становится значком только если и после обновления
+/// инвентаря не оказался дропом глобальной кампании.
+fn streak_resolve_local_drops() {
+    let mut events: Vec<String> = Vec::new();
+    {
         let _guard = STREAK_DATA.lock().unwrap();
         let mut data = load_streaks();
         let mut changed = false;
-        let mut removed = Vec::new();
         if let Some(items) = data["channels"].as_array_mut() {
             for item in items {
-                let local = item.get("localDrop").cloned().unwrap_or(Value::Null);
-                if local.is_null() {
-                    continue;
-                }
-                if known_global_drop(&text_of(local.get("dropId"))) {
+                let login = text_of(item.get("login"));
+                // подтверждённая запись могла оказаться глобальным дропом
+                let confirmed = item.get("localDrop").cloned().unwrap_or(Value::Null);
+                if !confirmed.is_null() && known_global_drop(&text_of(confirmed.get("dropId"))) {
                     item["localDrop"] = Value::Null;
                     changed = true;
-                    removed.push(text_of(item.get("login")));
+                    events.push(format!("{login} — это глобальный дроп, значок убран"));
+                }
+                let pending = item.get("localDropPending").cloned().unwrap_or(Value::Null);
+                if pending.is_null() {
+                    continue;
+                }
+                if known_global_drop(&text_of(pending.get("dropId"))) {
+                    item["localDropPending"] = Value::Null;
+                    changed = true;
+                    continue;
+                }
+                let at = chrono::DateTime::parse_from_rfc3339(&text_of(pending.get("at")))
+                    .map(|value| value.timestamp())
+                    .unwrap_or(0);
+                if chrono::Utc::now().timestamp() - at >= 90 {
+                    events.push(format!(
+                        "{login} — локальная кампания {}/{} мин",
+                        pending.get("current").and_then(Value::as_f64).unwrap_or(0.0),
+                        pending.get("required").and_then(Value::as_f64).unwrap_or(0.0)
+                    ));
+                    item["localDrop"] = pending;
+                    item["localDropPending"] = Value::Null;
+                    changed = true;
                 }
             }
         }
         if changed {
             save_streaks(&data);
         }
-        removed
-    };
-    for login in logins {
-        log_info(format!(
-            "Стрик: {login} — это глобальный дроп, значок локальной кампании убран"
-        ));
+    }
+    for event in events {
+        log_info(format!("Стрик: {event}"));
     }
 }
 
-/// Локальная (канальная) кампания: PubSub присылает drop-progress только для
-/// не-sitewide дропов. Запоминаем её у канала, чтобы UI мог показать ящик.
+/// Кандидат в локальную кампанию: PubSub присылает drop-progress только для
+/// не-sitewide дропов, но так же выглядят и глобальные кампании с allowlist,
+/// поэтому значок ставим не сразу, а после сверки с инвентарём.
 fn streak_mark_local_drop(channel_id: &str, drop_id: &str, current: f64, required: f64) {
     if channel_id.is_empty() || drop_id.is_empty() {
         return;
     }
-    // дроп из глобальной кампании — это не локальная кампания канала
     if known_global_drop(drop_id) {
         return;
     }
+    // инвентарь мог ещё не знать про этот дроп — обновляем прогресс
+    force_progress_refresh();
     let _guard = STREAK_DATA.lock().unwrap();
     let mut data = load_streaks();
     let mut changed = false;
     if let Some(items) = data["channels"].as_array_mut() {
         for item in items {
             if text_of(item.get("id")) == channel_id {
-                item["localDrop"] = json!({
+                // время первого появления сохраняем, иначе отсчёт 90 с не истечёт
+                let previous = item.get("localDropPending").cloned().unwrap_or(Value::Null);
+                let at = if text_of(previous.get("dropId")) == drop_id {
+                    text_of(previous.get("at"))
+                } else {
+                    String::new()
+                };
+                let at = if at.is_empty() {
+                    chrono::Utc::now().to_rfc3339()
+                } else {
+                    at
+                };
+                item["localDropPending"] = json!({
                     "dropId": drop_id,
                     "current": current,
                     "required": required,
-                    "at": chrono::Utc::now().to_rfc3339(),
+                    "at": at,
                 });
                 changed = true;
             }
@@ -2961,15 +3026,6 @@ fn streak_mark_local_drop(channel_id: &str, drop_id: &str, current: f64, require
     }
     if changed {
         save_streaks(&data);
-        let login = load_streaks()
-            .get("channels")
-            .and_then(Value::as_array)
-            .and_then(|items| items.iter().find(|item| text_of(item.get("id")) == channel_id))
-            .map(|item| text_of(item.get("login")))
-            .unwrap_or_default();
-        log_info(format!(
-            "Стрик: локальная кампания {login} — {current:.0}/{required:.0} мин"
-        ));
     }
 }
 /// Возвращает (логин, баллы до) — сетевую часть делает вызывающий.
