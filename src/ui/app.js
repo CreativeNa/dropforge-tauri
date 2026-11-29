@@ -769,10 +769,6 @@ function gamesSection() {
 
 
   return `
-  <div class="section-head">
-    <span class="section-hint" id="games-hint">нажмите на карточку, чтобы увидеть награды</span>
-  </div>
-
   <div class="games-grid" id="games-grid" ${visible ? '' : 'hidden'}>${cards}</div>
   ${pager}
   <div class="empty" id="games-empty" ${visible ? 'hidden' : ''}>
@@ -2300,10 +2296,6 @@ document.addEventListener('input', (event) => {
       if (match) visible += 1;
     }
 
-    const hint = document.getElementById('games-hint');
-    if (hint) {
-      hint.textContent = 'нажмите на карточку, чтобы увидеть награды';
-    }
     const grid = document.getElementById('games-grid');
     const empty = document.getElementById('games-empty');
     if (grid) grid.hidden = visible === 0;

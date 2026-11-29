@@ -456,9 +456,9 @@ button {
 
 .topbar {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 14px;
-  padding: 18px 26px 14px;
+  padding: 18px 26px 16px;
   border-bottom: 1px solid var(--line-soft);
   background: linear-gradient(180deg, rgba(10, 12, 17, 0.9), rgba(10, 12, 17, 0.6));
   backdrop-filter: blur(6px);
@@ -469,7 +469,7 @@ button {
   font-size: 19px;
   font-weight: 640;
   letter-spacing: -0.01em;
-  margin: 0;
+  margin: -8px 0 0;
 }
 
 .page-sub {
