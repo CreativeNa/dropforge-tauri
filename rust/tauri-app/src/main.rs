@@ -2158,7 +2158,26 @@ fn pubsub_exe() -> Option<std::path::PathBuf> {
     find_service_exe(&dir.join("_up_"), "dropforge-pubsub-svc.exe", 6)
 }
 
-/// PubSub в отдельном процессе: события уходят в UI как есть.
+/// Кампания идёт прямо сейчас (учёт объявленных заранее и уже закрытых).
+fn campaign_active(campaign: &Value, now: chrono::DateTime<chrono::Utc>) -> bool {
+    let moment = |key: &str| {
+        campaign
+            .get(key)
+            .and_then(Value::as_str)
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .map(|value| value.with_timezone(&chrono::Utc))
+    };
+    let started = moment("startsAt")
+        .or_else(|| moment("startAt"))
+        .map(|value| value <= now)
+        .unwrap_or(true);
+    let ended = moment("endsAt")
+        .or_else(|| moment("endAt"))
+        .map(|value| value <= now)
+        .unwrap_or(false);
+    started && !ended
+}
+
 /// Первый бесплатный неполученный бейдж, который можно фармить.
 fn first_badge_target() -> Option<(String, String)> {
     let snapshot = snapshot_from_profile();
@@ -2177,11 +2196,14 @@ fn first_badge_target() -> Option<(String, String)> {
     }
     let now = chrono::Utc::now();
     for badge in badges {
-        let paid = badge.get("paid").and_then(Value::as_bool).unwrap_or(true);
-        let claimed = badge.get("claimed").and_then(Value::as_bool).unwrap_or(true);
-        let minutes = badge.get("requiredMinutes").and_then(Value::as_f64).unwrap_or(0.0);
+        // available уже учитывает: платный ли, есть ли минуты, доступна ли
+        // эволюция, не заблокирована ли платными дропами и стартовала ли кампания
+        let available = badge.get("available").and_then(Value::as_bool).unwrap_or(false);
         let local = badge.get("local").and_then(Value::as_bool).unwrap_or(false);
-        if paid || claimed || minutes <= 0.0 || local {
+        // уже получен — второй раз не фармим
+        let claimed = badge.get("claimed").and_then(Value::as_bool).unwrap_or(false)
+            || owned.contains(&text_of(badge.get("name")));
+        if !available || local || claimed {
             continue;
         }
         // кампания уже закончилась — фармить бессмысленно
@@ -2362,7 +2384,9 @@ fn start_background(app: tauri::AppHandle) {
                 .and_then(Value::as_array)
                 .map(|items| items.is_empty())
                 .unwrap_or(true);
-            if auto_badges && !running && queue_empty {
+            // не вытесняем идущий просмотр ради баллов: один стрим за раз
+            let streak_watching = !STREAK_ACTIVE.lock().unwrap().is_null();
+            if auto_badges && !running && queue_empty && !streak_watching {
                 if let Some((slug, name)) = first_badge_target() {
                     push_log("info", format!("Беру бесплатный бейдж: {name}"));
                     let _ = start_miner(Some(app.clone()), &slug);
@@ -3709,6 +3733,19 @@ fn start_streak_watch(app: Option<tauri::AppHandle>, login: &str, channel_id: &s
         return json!({ "error": "нужен вход в Twitch" });
     }
     let user_id = text_of(auth_state().get("userId"));
+    // Один стрим за раз: просмотр ради баллов вытесняет фарм дропов.
+    let miner_running = STATUS
+        .lock()
+        .unwrap()
+        .get("running")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if miner_running {
+        log_info(format!(
+            "Стрик: остановлен фарм дропов — начат просмотр {login}"
+        ));
+        stop_miner();
+    }
     let points_before = channel_points_retry(&token, login).or_else(|| streak_channel_balance(login));
     if points_before.is_none() {
         log_warn(format!("Стрик: не удалось получить баланс до старта {login}"));
@@ -3904,6 +3941,16 @@ fn start_streak_scheduler(app: tauri::AppHandle) {
             .unwrap_or(false);
         if farm_running || !STREAK_ACTIVE.lock().unwrap().is_null() {
             log_info(format!("Стрик: пропуск (фарм={farm_running}, активен={})", !STREAK_ACTIVE.lock().unwrap().is_null()));
+            continue;
+        }
+        // пока идёт фарм дропов, новую серию не начинаем: один стрим за раз
+        let miner_running = STATUS
+            .lock()
+            .unwrap()
+            .get("running")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if miner_running {
             continue;
         }
         let candidates = streak_candidates();
@@ -4518,6 +4565,15 @@ fn start_miner_on(app: Option<tauri::AppHandle>, slug: &str, preferred: Option<&
         return json!({ "error": message });
     };
 
+    // Один стрим за раз: автофарм баллов и фарм дропов не должны идти
+    // одновременно — иначе Twitch видит два канала и время считается не туда.
+    if let Some((streak_login, streak_points)) = stop_streak_fast() {
+        log_info(format!(
+            "Стрик: остановлен {streak_login} — начат фарм дропов ({slug})"
+        ));
+        std::thread::spawn(move || finish_streak_session(&streak_login, streak_points, None));
+    }
+
     let mut guard = CHILD.lock().unwrap();
     if let Some(mut child) = guard.take() {
         let _ = child.kill();
@@ -5047,6 +5103,14 @@ fn snapshot_from_profile() -> Value {
                 }
                 let claimed = claimed_ids.contains(&benefit_id) || owned_titles.contains(&badge_name);
                 let paid = subs > 0.0 || minutes <= 0.0;
+                // кампания могла быть объявлена заранее: до её старта бейдж ещё
+                // не выдают, и фармить его бессмысленно
+                let started = campaign
+                    .get("startsAt")
+                    .and_then(Value::as_str)
+                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                    .map(|value| value.with_timezone(&chrono::Utc) <= chrono::Utc::now())
+                    .unwrap_or(true);
                 // «финальная награда» — только для самой кампании GTA6 и не для
                 // подписочных бейджей (у них своё условие)
                 let note = if campaign_has_paid
@@ -5071,7 +5135,9 @@ fn snapshot_from_profile() -> Value {
                     Some(required) => format!("эволюция: нужен {required} — в профиле его нет"),
                     None => String::new(),
                 };
-                let note = if evolution_note.is_empty() {
+                let note = if !started {
+                    "кампания ещё не началась".to_string()
+                } else if evolution_note.is_empty() {
                     note.to_string()
                 } else {
                     evolution_note
@@ -5079,7 +5145,7 @@ fn snapshot_from_profile() -> Value {
                 let blocked_evolution = prereq.map(|_| !evolution_ready).unwrap_or(false);
                 // финальная награда кампании с платными дропами бесплатно не выдаётся
                 let blocked_paid = campaign_has_paid && minutes > 0.0 && subs <= 0.0;
-                let available = !paid && minutes > 0.0 && !blocked_evolution && !blocked_paid;
+                let available = started && !paid && minutes > 0.0 && !blocked_evolution && !blocked_paid;
                 badges.push(json!({
                     "id": benefit_id,
                     "name": benefit.get("name"),
@@ -5098,6 +5164,7 @@ fn snapshot_from_profile() -> Value {
                     "note": note,
                     "webUrl": campaign_url,
                     "claimed": claimed,
+                    "startsAt": campaign.get("startsAt"),
                     "endsAt": campaign.get("endsAt"),
                     "local": campaign.get("local").and_then(Value::as_bool).unwrap_or(false),
                 }));
@@ -6419,16 +6486,65 @@ fn main() {
                             .map(|items| {
                                 items.iter().any(|campaign| {
                                     text_of(campaign.get("game").and_then(|game| game.get("slug"))) == game
-                                        && campaign
-                                            .get("endsAt")
-                                            .or_else(|| campaign.get("endAt"))
-                                            .and_then(Value::as_str)
-                                            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-                                            .map(|value| value.with_timezone(&chrono::Utc) > now)
-                                            .unwrap_or(false)
+                                        && campaign_active(campaign, now)
                                 })
                             })
                             .unwrap_or(false);
+                    }
+                    if resume {
+                        // возобновляем только если у игры есть что фармить прямо
+                        // сейчас: бейдж будущей кампании или уже закрытая
+                        // кампания — не повод запускать вотчер
+                        let now = chrono::Utc::now();
+                        let snapshot = snapshot_from_profile();
+                        let badge_ok = snapshot
+                            .get("badges")
+                            .and_then(Value::as_array)
+                            .map(|items| {
+                                items.iter().any(|badge| {
+                                    text_of(badge.get("gameSlug")) == game
+                                        && badge.get("available").and_then(Value::as_bool).unwrap_or(false)
+                                        && !badge.get("claimed").and_then(Value::as_bool).unwrap_or(false)
+                                })
+                            })
+                            .unwrap_or(false);
+                        let active_ids: std::collections::HashSet<String> = read_json(profile_dir().join("catalog-cache.json"))
+                            .unwrap_or(Value::Null)
+                            .get("campaigns")
+                            .and_then(Value::as_array)
+                            .map(|items| {
+                                items
+                                    .iter()
+                                    .filter(|campaign| {
+                                        text_of(campaign.get("game").and_then(|game| game.get("slug"))) == game
+                                    })
+                                    .map(campaign_view)
+                                    .filter(|campaign| campaign_active(campaign, now))
+                                    .map(|campaign| text_of(campaign.get("id")))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let drop_ok = read_json(progress_path())
+                            .unwrap_or(Value::Null)
+                            .get("drops")
+                            .and_then(Value::as_object)
+                            .map(|drops| {
+                                drops.values().any(|drop| {
+                                    active_ids.contains(&text_of(drop.get("campaignId")))
+                                        && !drop.get("isClaimed").and_then(Value::as_bool).unwrap_or(false)
+                                        && drop.get("currentMinutes").and_then(Value::as_f64).unwrap_or(0.0)
+                                            < drop.get("requiredMinutes").and_then(Value::as_f64).unwrap_or(0.0)
+                                })
+                            })
+                            .unwrap_or(false);
+                        if !badge_ok && !drop_ok {
+                            push_log(
+                                "info",
+                                "Автовозобновление: фармить нечего (кампания ещё не началась или уже закрыта) — фарм не возобновляю".to_string(),
+                            );
+                            save_farm_state(false, "", "");
+                            return;
+                        }
                     }
                     if !resume {
                         push_log("info", "Автовозобновление: кампания уже не активна — фарм не возобновляю".to_string());
