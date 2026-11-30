@@ -2907,17 +2907,20 @@ fn force_progress_refresh() {
 /// Все id дропов, которые встречаются в глобальных кампаниях: прогресс из
 /// инвентаря плюс кэш каталога. Набор пересобирается раз в 10 минут.
 fn collect_global_drop_ids() -> std::collections::HashSet<String> {
-    let mut set = std::collections::HashSet::new();
-    if let Some(progress) = read_json(progress_path()) {
-        if let Some(drops) = progress.get("drops").and_then(Value::as_object) {
-            for id in drops.keys() {
-                set.insert(id.clone());
-            }
-        }
-    }
+    // Дропы кампаний с ограничением по каналам (allow.channels) — не глобальные:
+    // их видно только на этих каналах, значит у стрика должен быть значок.
+    let mut restricted: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut catalog_ids: Vec<String> = Vec::new();
     if let Some(cache) = read_json(profile_dir().join("catalog-cache.json")) {
         if let Some(campaigns) = cache.get("campaigns").and_then(Value::as_array) {
             for campaign in campaigns {
+                let channel_bound = campaign
+                    .get("allow")
+                    .and_then(|allow| allow.get("channels"))
+                    .and_then(Value::as_array)
+                    .map(|channels| !channels.is_empty())
+                    .unwrap_or(false)
+                    || campaign.get("local").and_then(Value::as_bool).unwrap_or(false);
                 for drop in campaign
                     .get("timeBasedDrops")
                     .and_then(Value::as_array)
@@ -2925,11 +2928,31 @@ fn collect_global_drop_ids() -> std::collections::HashSet<String> {
                     .unwrap_or_default()
                 {
                     let id = text_of(drop.get("id"));
-                    if !id.is_empty() {
-                        set.insert(id);
+                    if id.is_empty() {
+                        continue;
+                    }
+                    if channel_bound {
+                        restricted.insert(id);
+                    } else {
+                        catalog_ids.push(id);
                     }
                 }
             }
+        }
+    }
+    let mut set = std::collections::HashSet::new();
+    if let Some(progress) = read_json(progress_path()) {
+        if let Some(drops) = progress.get("drops").and_then(Value::as_object) {
+            for id in drops.keys() {
+                if !restricted.contains(id) {
+                    set.insert(id.clone());
+                }
+            }
+        }
+    }
+    for id in catalog_ids {
+        if !restricted.contains(&id) {
+            set.insert(id);
         }
     }
     set
