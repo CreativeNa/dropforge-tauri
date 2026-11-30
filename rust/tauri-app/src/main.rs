@@ -5111,6 +5111,14 @@ fn snapshot_from_profile() -> Value {
                     .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
                     .map(|value| value.with_timezone(&chrono::Utc) <= chrono::Utc::now())
                     .unwrap_or(true);
+                // кампания может быть заведена в бэкенде Twitch, но ещё не открыта:
+                // тогда status = "UPCOMING", а дата старта может врать в обе стороны.
+                // Фармить такую нельзя, даже если она уже «началась» по часам.
+                let open = campaign
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .map(|value| value.eq_ignore_ascii_case("ACTIVE"))
+                    .unwrap_or(true);
                 // «финальная награда» — только для самой кампании GTA6 и не для
                 // подписочных бейджей (у них своё условие)
                 let note = if campaign_has_paid
@@ -5137,6 +5145,8 @@ fn snapshot_from_profile() -> Value {
                 };
                 let note = if !started {
                     "кампания ещё не началась".to_string()
+                } else if !open {
+                    "кампания ещё не открыта".to_string()
                 } else if evolution_note.is_empty() {
                     note.to_string()
                 } else {
@@ -5145,7 +5155,8 @@ fn snapshot_from_profile() -> Value {
                 let blocked_evolution = prereq.map(|_| !evolution_ready).unwrap_or(false);
                 // финальная награда кампании с платными дропами бесплатно не выдаётся
                 let blocked_paid = campaign_has_paid && minutes > 0.0 && subs <= 0.0;
-                let available = started && !paid && minutes > 0.0 && !blocked_evolution && !blocked_paid;
+                let available =
+                    started && open && !paid && minutes > 0.0 && !blocked_evolution && !blocked_paid;
                 badges.push(json!({
                     "id": benefit_id,
                     "name": benefit.get("name"),
