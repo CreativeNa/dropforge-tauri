@@ -231,6 +231,12 @@ fn campaign_view(raw: &Value) -> Value {
 
 const CATALOG_URL: &str = "https://raw.githubusercontent.com/SunkwiBOT/twitch-drops-api/main/drops.json";
 const REWARDS_URL: &str = "https://raw.githubusercontent.com/SunkwiBOT/twitch-drops-api/main/rewards.json";
+/// Тот же датасет, но обновляется раз в минуту. GitHub-зеркало отстаёт на часы,
+/// поэтому новые кампании и бейджи берём здесь.
+const FRESH_CATALOG_URL: &str = "https://dropsalerts.com/api/twitch/drops";
+/// Без ключа сервис пускает один запрос в пять минут на адрес.
+const FRESH_CATALOG_GAP: i64 = 300;
+static FRESH_CATALOG_AT: Mutex<i64> = Mutex::new(0);
 const REWARDS_PAGE: &str = "https://www.twitch.tv/drops/rewards";
 
 const UPDATE_REPO: &str = "CreativeNa/dropforge-tauri";
@@ -898,6 +904,33 @@ fn text_or_null(value: Option<&Value>) -> Value {
     value.cloned().unwrap_or(Value::Null)
 }
 
+/// Кампании с dropsalerts.com: поля те же, что у GitHub-фида, но данные свежие.
+/// Сервис отвечает раз в пять минут, чаще не дёргаем — иначе 429.
+fn fresh_catalog() -> Option<Value> {
+    let now = chrono::Utc::now().timestamp();
+    {
+        let last = FRESH_CATALOG_AT.lock().map(|value| *value).unwrap_or(0);
+        if last > 0 && now - last < FRESH_CATALOG_GAP {
+            return None;
+        }
+    }
+    if let Ok(mut last) = FRESH_CATALOG_AT.lock() {
+        *last = now;
+    }
+    let value = match http_json(FRESH_CATALOG_URL) {
+        Some(value) => value,
+        None => {
+            log_info("Каталог: свежий источник недоступен, беру зеркало");
+            return None;
+        }
+    };
+    let games = value.get("games").and_then(Value::as_array)?;
+    if games.is_empty() {
+        return None;
+    }
+    Some(value)
+}
+
 /// Апскейл обложки: каталог отдаёт 120x160, на карточках это мыло.
 /// Twitch CDN умеет те же файлы в 600x800 — меняем суффикс размера.
 fn hi_res_box_art(url: &str) -> String {
@@ -1380,29 +1413,36 @@ fn refresh_catalog() -> Result<Value, String> {
     if !is_logged_in() {
         return Err("нет активного входа".to_string());
     }
-    let drops = http_json(CATALOG_URL).ok_or("каталог недоступен")?;
+    let fresh = fresh_catalog();
+    let drops = http_json(CATALOG_URL).unwrap_or(Value::Null);
+    if drops.is_null() && fresh.is_none() {
+        return Err("каталог недоступен".to_string());
+    }
     let rewards = http_json(REWARDS_URL).unwrap_or(Value::Null);
 
     let mut campaigns: Vec<Value> = Vec::new();
-    for group in drops.get("games").and_then(Value::as_array).cloned().unwrap_or_default() {
-        for campaign in group.get("rewards").and_then(Value::as_array).cloned().unwrap_or_default() {
-            if campaign.get("status").and_then(Value::as_str) == Some("EXPIRED") {
-                continue;
+    // свежий источник идёт первым: при совпадении он перекрывает отставшее зеркало
+    for source in [fresh.as_ref(), Some(&drops)].into_iter().flatten() {
+        for group in source.get("games").and_then(Value::as_array).cloned().unwrap_or_default() {
+            for campaign in group.get("rewards").and_then(Value::as_array).cloned().unwrap_or_default() {
+                if campaign.get("status").and_then(Value::as_str) == Some("EXPIRED") {
+                    continue;
+                }
+                let raw = raw_from_catalog(&group, &campaign);
+                // в самом фиде бывают одинаковые кампании с разными id — оставляем одну
+                let raw_name = text_of(raw.get("name")).to_lowercase();
+                let raw_slug = text_of(raw.get("game").and_then(|game| game.get("slug")));
+                let raw_end = text_of(raw.get("endAt"));
+                let duplicate = campaigns.iter().any(|item| {
+                    text_of(item.get("name")).to_lowercase() == raw_name
+                        && text_of(item.get("game").and_then(|game| game.get("slug"))) == raw_slug
+                        && text_of(item.get("endAt")) == raw_end
+                });
+                if duplicate {
+                    continue;
+                }
+                campaigns.push(raw);
             }
-            let raw = raw_from_catalog(&group, &campaign);
-            // в самом фиде бывают одинаковые кампании с разными id — оставляем одну
-            let raw_name = text_of(raw.get("name")).to_lowercase();
-            let raw_slug = text_of(raw.get("game").and_then(|game| game.get("slug")));
-            let raw_end = text_of(raw.get("endAt"));
-            let duplicate = campaigns.iter().any(|item| {
-                text_of(item.get("name")).to_lowercase() == raw_name
-                    && text_of(item.get("game").and_then(|game| game.get("slug"))) == raw_slug
-                    && text_of(item.get("endAt")) == raw_end
-            });
-            if duplicate {
-                continue;
-            }
-            campaigns.push(raw);
         }
     }
     for campaign in rewards.get("campaigns").and_then(Value::as_array).cloned().unwrap_or_default() {
@@ -1494,6 +1534,41 @@ fn refresh_catalog() -> Result<Value, String> {
             campaigns.push(campaign);
         }
     }
+
+    // источники отдают не всё сразу: GitHub отстаёт на часы, dropsalerts лимитирует.
+    // Кампании из прошлого кеша, которых нет в новом сборе, не теряем.
+    if let Ok(text) = std::fs::read_to_string(profile_dir().join("catalog-cache.json")) {
+        if let Ok(previous) = serde_json::from_str::<Value>(&text) {
+            for campaign in previous.get("campaigns").and_then(Value::as_array).cloned().unwrap_or_default() {
+                if campaign.get("local").and_then(Value::as_bool) == Some(true) {
+                    continue;
+                }
+                if campaign.get("status").and_then(Value::as_str) == Some("EXPIRED") {
+                    continue;
+                }
+                let id = text_of(campaign.get("id"));
+                if id.is_empty() || campaigns.iter().any(|item| text_of(item.get("id")) == id) {
+                    continue;
+                }
+                let ended = campaign
+                    .get("endAt")
+                    .and_then(Value::as_str)
+                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                    .map(|value| value.with_timezone(&chrono::Utc) < chrono::Utc::now())
+                    .unwrap_or(false);
+                if ended {
+                    continue;
+                }
+                campaigns.push(campaign);
+            }
+        }
+    }
+
+    log_info(format!(
+        "Каталог: {} кампаний, {}",
+        campaigns.len(),
+        if fresh.is_some() { "свежий источник" } else { "зеркало" }
+    ));
 
     let _ = refresh_progress();
 
@@ -5182,11 +5257,10 @@ fn snapshot_from_profile() -> Value {
                 // кампанию по времени старта, поэтому ориентируемся только на даты
                 // «финальная награда» — только для самой кампании GTA6 и не для
                 // подписочных бейджей (у них своё условие)
-                let note = if campaign_has_paid
-                    && subs <= 0.0
+                let final_reward = campaign_has_paid
                     && (campaign_name.to_lowercase().contains("gtavi")
-                        || game_name.to_lowercase().contains("grand theft auto"))
-                {
+                        || game_name.to_lowercase().contains("grand theft auto"));
+                let note = if final_reward && subs <= 0.0 {
                     "финальная награда кампании: нужны все награды, включая платные"
                 } else {
                     ""
@@ -5212,8 +5286,9 @@ fn snapshot_from_profile() -> Value {
                     evolution_note
                 };
                 let blocked_evolution = prereq.map(|_| !evolution_ready).unwrap_or(false);
-                // финальная награда кампании с платными дропами бесплатно не выдаётся
-                let blocked_paid = campaign_has_paid && minutes > 0.0 && subs <= 0.0;
+                // финальная награда кампании с платными дропами бесплатно не выдаётся;
+                // обычные watch-дропы рядом с подписочными при этом остаются доступными
+                let blocked_paid = final_reward && minutes > 0.0 && subs <= 0.0;
                 let available =
                     started && !paid && minutes > 0.0 && !blocked_evolution && !blocked_paid;
                 badges.push(json!({
