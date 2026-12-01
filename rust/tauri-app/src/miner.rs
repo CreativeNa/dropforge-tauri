@@ -399,7 +399,42 @@ fn start_miner(app: Option<tauri::AppHandle>, slug: &str) -> Value {
 
 /// preferred — канал, который смотрели до перезапуска: если он ещё в эфире,
 /// возвращаемся на него, иначе берём любой живой канал кампании.
+fn game_has_only_paid_drops(slug: &str) -> bool {
+    if slug.is_empty() || slug.starts_with("local:") {
+        return false;
+    }
+    let snapshot = snapshot_from_profile();
+    let Some(campaigns) = snapshot.get("campaigns").and_then(Value::as_array) else {
+        return false;
+    };
+    let mut total_drops = 0usize;
+    let mut watch_drops = 0usize;
+    for campaign in campaigns {
+        if campaign.get("expired").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        let cslug = text_of(campaign.get("game").and_then(|game| game.get("slug")));
+        if cslug != slug {
+            continue;
+        }
+        for drop in campaign.get("drops").and_then(Value::as_array).cloned().unwrap_or_default() {
+            total_drops += 1;
+            let subs = drop.get("requiredSubs").and_then(Value::as_f64).unwrap_or(0.0);
+            let minutes = drop.get("requiredMinutes").and_then(Value::as_f64).unwrap_or(0.0);
+            if subs <= 0.0 && minutes > 0.0 {
+                watch_drops += 1;
+            }
+        }
+    }
+    total_drops > 0 && watch_drops == 0
+}
+
 fn start_miner_on(app: Option<tauri::AppHandle>, slug: &str, preferred: Option<&str>) -> Value {
+    if game_has_only_paid_drops(slug) {
+        let msg = "Награда платная (покупка/подписка) — фарм просмотром недоступен";
+        log_info(&format!("Фарм {slug}: отклонён ({msg})"));
+        return json!({ "error": msg });
+    }
     let token = load_token().unwrap_or_default();
     let Some(exe) = watcher_exe() else {
         log_error("Фарм: watcher-svc не найден");

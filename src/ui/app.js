@@ -511,7 +511,7 @@ function liveProgress() {
 
   const collection = (state.snapshot.collections ?? []).find((item) => item.gameSlug === campaign.game.slug);
   const drops = [...campaign.drops]
-    .filter((drop) => Number(drop.requiredSubs ?? 0) <= 0)
+    .filter((drop) => Number(drop.requiredSubs ?? 0) <= 0 && Number(drop.requiredMinutes ?? 0) > 0)
     .sort((a, b) => a.requiredMinutes - b.requiredMinutes);
   const active =
     drops.find((drop) => !drop.isClaimed && drop.progress < 1) ?? drops[drops.length - 1] ?? null;
@@ -887,6 +887,12 @@ function sheet() {
     0,
   );
 
+  const allDrops = campaigns.flatMap((campaign) => campaign.drops ?? []);
+  const hasWatchDrops = allDrops.some(
+    (drop) => Number(drop.requiredSubs ?? 0) <= 0 && Number(drop.requiredMinutes ?? 0) > 0,
+  );
+  const paidOnly = allDrops.length > 0 && !hasWatchDrops;
+
   return `
   <div class="sheet-backdrop open" data-action="close-sheet"></div>
   <aside class="sheet open" id="sheet">
@@ -900,7 +906,11 @@ function sheet() {
         </div>
       </div>
       <div class="sheet-actions">
-        ${game.rewardOnly
+        ${paidOnly && !game.farming
+          ? `<button class="btn-primary" style="flex:1" data-action="open-category" data-slug="${esc(game.slug)}" data-name="${esc(game.name)}" title="Фарм просмотром недоступен — награда выдаётся за покупку или подписку">
+          Платный · открыть категорию
+        </button>`
+          : game.rewardOnly
           ? `<button class="btn-primary ${game.farming ? 'danger' : ''}" style="flex:1" data-action="${game.farming ? 'stop' : 'farm-game'}" data-slug="${esc(game.slug)}">
           ${game.farming ? ICONS.stop + ' Остановить' : ICONS.play + ' Смотреть'}
         </button>
@@ -939,8 +949,9 @@ function renderGtaDay(collection) {
 function campaignBlock(campaign) {
   const collection = (state.snapshot.collections ?? []).find((item) => item.campaignId === campaign.id);
   const isGta = /gtavi/i.test(campaign.name ?? '');
+  const isPaidDrop = (drop) => Number(drop.requiredSubs ?? 0) > 0 || Number(drop.requiredMinutes ?? 0) <= 0;
   const watchDrops = campaign.drops
-    .filter((drop) => Number(drop.requiredSubs ?? 0) <= 0)
+    .filter((drop) => !isPaidDrop(drop))
     .map((drop) => {
       if (isGta && /сундук/i.test(drop.name ?? '')) {
         const done = Number(collection?.chests ?? 0);
@@ -949,7 +960,7 @@ function campaignBlock(campaign) {
       return drop;
     });
   const subDrops = campaign.drops
-    .filter((drop) => Number(drop.requiredSubs ?? 0) > 0)
+    .filter((drop) => isPaidDrop(drop))
     .map((drop) => ({
       ...drop,
       earned: (collection?.earnedNames ?? []).some((name) => name === drop.name),
@@ -1010,6 +1021,8 @@ function subsWord(count) {
 
 function dropRow(drop) {
   const subs = Number(drop.requiredSubs ?? 0);
+  const minutes = Number(drop.requiredMinutes ?? 0);
+  const isPaid = subs > 0 || minutes <= 0;
   const note = String(drop.note ?? "").trim();
   const label = drop.earned
     ? '<span class="drop-status done">получено</span>'
@@ -1021,9 +1034,11 @@ function dropRow(drop) {
       ? '<span class="drop-status ready">готово</span>'
       : subs > 0
         ? `<span class="drop-status">${subs} ${subsWord(subs)}</span>`
-        : drop.reward
-        ? `<span class="drop-status">${drop.requiredMinutes} мин</span>`
-        : `<span class="drop-status">${drop.currentMinutes}/${drop.requiredMinutes} мин</span>`;
+        : isPaid
+          ? '<span class="drop-status">платный</span>'
+          : drop.reward
+            ? `<span class="drop-status">${drop.requiredMinutes} мин</span>`
+            : `<span class="drop-status">${drop.currentMinutes}/${drop.requiredMinutes} мин</span>`;
 
   const art = drop.benefits?.find((benefit) => benefit.imageUrl)?.imageUrl ?? null;
   const rewardName = drop.benefits?.[0]?.name ?? drop.name;
@@ -1035,6 +1050,8 @@ function dropRow(drop) {
     ? `<span>${esc(note)}</span>`
     : subs > 0
     ? '<span>награда за подписку на канал</span>'
+    : isPaid
+    ? '<span>награда за покупку или подписку — фарм недоступен</span>'
     : drop.reward
     ? '<span>часы считает Twitch — забери награду на twitch.tv/drops/rewards</span>'
     : `<span class="bar ${drop.isClaimed ? 'ok' : ''}" style="width:120px"><i style="width:${percent(drop.progress)}"></i></span>
