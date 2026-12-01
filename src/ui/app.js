@@ -1186,6 +1186,20 @@ function shortMinutes(value) {
   return number.toFixed(1);
 }
 
+function streakRemainingText(active) {
+  if (!active) return '';
+  if (active.unlimited) return '∞';
+  const total = Number(active.minutes) || 0;
+  const until = Number(active.until) || 0;
+  if (!until) return `~${shortMinutes(total)} мин`;
+  const remMin = Math.max(0, (until * 1000 - Date.now()) / 60000);
+  const whole = Math.floor(total);
+  if (!Number.isInteger(total) && remMin > whole) {
+    return `~${shortMinutes(total)} мин`;
+  }
+  return `~${Math.max(0, Math.ceil(remMin))} мин`;
+}
+
 function streakPop() {
   const streak = state.snapshot.streak ?? {};
   const channels = streak.channels ?? [];
@@ -1482,7 +1496,7 @@ function streaksView() {
       </div>
       <button class="streak-stop" data-action="streak-stop" ${active ? '' : 'disabled'}>Стоп</button>
       ${active
-        ? `<div class="streak-active"><span class="spinner"></span><span>Смотрю ${esc(active.login)}</span><em>${active.unlimited ? '∞' : `~${shortMinutes(active.minutes)} мин`}</em></div>`
+        ? `<div class="streak-active"><span class="spinner"></span><span>Смотрю ${esc(active.login)}</span><em id="streak-remaining">${streakRemainingText(active)}</em></div>`
         : ''}
     </div>
   </div>
@@ -2411,6 +2425,12 @@ document.addEventListener('scroll', (event) => {
 /* -------------------------------------------------------------------- boot */
 
 function tickLiveCard() {
+  const streakEl = document.getElementById('streak-remaining');
+  const streakActive = state.snapshot?.streak?.active ?? null;
+  if (streakEl && streakActive) {
+    const nextText = streakRemainingText(streakActive);
+    if (streakEl.textContent !== nextText) streakEl.textContent = nextText;
+  }
   const anchor = state.liveAnchor;
   if (!anchor) return;
   const minutes = document.getElementById('live-minutes');
