@@ -2233,6 +2233,23 @@ fn first_badge_target() -> Option<(String, String)> {
     None
 }
 
+/// Есть ли в игре что фармить прямо сейчас: доступный и ещё не полученный бейдж.
+/// Нужно, чтобы после получения награды не продолжать смотреть канал, у которого
+/// прогресс уже обнулился.
+fn farm_target_available(slug: &str) -> bool {
+    snapshot_from_profile()
+        .get("badges")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items.iter().any(|badge| {
+                text_of(badge.get("gameSlug")) == slug
+                    && badge.get("available").and_then(Value::as_bool).unwrap_or(false)
+                    && !badge.get("claimed").and_then(Value::as_bool).unwrap_or(false)
+            })
+        })
+        .unwrap_or(false)
+}
+
 /// Если вотчер жив, но тиков нет — перезапускаем (не больше 3 раз за 10 минут).
 fn start_watchdog(app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
@@ -2348,6 +2365,33 @@ fn start_background(app: tauri::AppHandle) {
             if last_balance.elapsed() >= std::time::Duration::from_secs(30 * 60) {
                 last_balance = std::time::Instant::now();
                 streak_touch_balances(2);
+            }
+            // бейдж получен — смотреть дальше нечего: Twitch обнуляет прогресс
+            // такого дропа, и карточка выглядит так, будто фарм начался заново
+            let farm_running = STATUS
+                .lock()
+                .unwrap()
+                .get("running")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let farm_queue_empty = load_settings()
+                .get("games")
+                .and_then(Value::as_array)
+                .map(|items| items.is_empty())
+                .unwrap_or(true);
+            if farm_running && farm_queue_empty {
+                let farm_slug = text_of(STATUS.lock().unwrap().get("game"));
+                if !farm_slug.is_empty() && !farm_slug.starts_with("local:") && !farm_target_available(&farm_slug) {
+                    push_log(
+                        "info",
+                        format!("Фарм: в {farm_slug} награда получена — останавливаюсь"),
+                    );
+                    stop_miner();
+                    if let Some((slug, name)) = first_badge_target() {
+                        push_log("info", format!("Беру бесплатный бейдж: {name}"));
+                        let _ = start_miner(Some(app.clone()), &slug);
+                    }
+                }
             }
             let refresh_minutes = load_settings()
                 .get("refreshMinutes")
