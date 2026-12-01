@@ -191,13 +191,39 @@ fn snapshot_from_profile() -> Value {
     } else {
         String::new()
     };
-    let mut newest: std::collections::HashMap<String, (chrono::DateTime<chrono::Utc>, String)> =
+    let mut newest: std::collections::HashMap<String, (bool, chrono::DateTime<chrono::Utc>, String)> =
         std::collections::HashMap::new();
     for campaign in &campaigns {
+        if campaign.get("expired").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
         let slug = text_of(campaign.get("game").and_then(|game| game.get("slug")));
         if slug.is_empty() {
             continue;
         }
+        let has_unclaimed_badge = campaign
+            .get("drops")
+            .and_then(Value::as_array)
+            .map(|drops| {
+                drops.iter().any(|drop| {
+                    let claimed = drop.get("isClaimed").and_then(Value::as_bool).unwrap_or(false);
+                    let minutes = drop.get("requiredMinutes").and_then(Value::as_f64).unwrap_or(0.0);
+                    let subs = drop.get("requiredSubs").and_then(Value::as_f64).unwrap_or(0.0);
+                    if claimed || minutes <= 0.0 || subs > 0.0 {
+                        return false;
+                    }
+                    drop.get("benefits")
+                        .and_then(Value::as_array)
+                        .map(|benefits| {
+                            benefits.iter().any(|b| {
+                                text_of(b.get("type")) == "BADGE"
+                                    || b.get("badge").and_then(Value::as_bool).unwrap_or(false)
+                            })
+                        })
+                        .unwrap_or(false)
+                })
+            })
+            .unwrap_or(false);
         let start = campaign
             .get("startsAt")
             .and_then(Value::as_str)
@@ -205,9 +231,9 @@ fn snapshot_from_profile() -> Value {
             .map(|value| value.with_timezone(&chrono::Utc))
             .unwrap_or(now);
         let id = text_of(campaign.get("id"));
-        let entry = newest.entry(slug).or_insert((start, String::new()));
-        if start >= entry.0 {
-            *entry = (start, id);
+        let entry = newest.entry(slug).or_insert((false, start, String::new()));
+        if (has_unclaimed_badge && !entry.0) || (has_unclaimed_badge == entry.0 && start >= entry.1) {
+            *entry = (has_unclaimed_badge, start, id);
         }
     }
 
@@ -216,7 +242,7 @@ fn snapshot_from_profile() -> Value {
         .map(|mut campaign| {
             let slug = text_of(campaign.get("game").and_then(|game| game.get("slug")));
             let id = text_of(campaign.get("id"));
-            let is_newest = newest.get(&slug).map(|entry| entry.1 == id).unwrap_or(false);
+            let is_newest = newest.get(&slug).map(|entry| entry.2 == id).unwrap_or(false);
             if !farming_slug.is_empty() && slug == farming_slug && is_newest {
                 campaign["farming"] = json!(true);
                 campaign["selected"] = json!(true);
