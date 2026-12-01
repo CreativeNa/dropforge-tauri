@@ -5134,14 +5134,9 @@ fn snapshot_from_profile() -> Value {
                     .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
                     .map(|value| value.with_timezone(&chrono::Utc) <= chrono::Utc::now())
                     .unwrap_or(true);
-                // кампания может быть заведена в бэкенде Twitch, но ещё не открыта:
-                // тогда status = "UPCOMING", а дата старта может врать в обе стороны.
-                // Фармить такую нельзя, даже если она уже «началась» по часам.
-                let open = campaign
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .map(|value| value.eq_ignore_ascii_case("ACTIVE"))
-                    .unwrap_or(true);
+                // status в стороннем фиде отстаёт от реальности: Twitch открывает
+                // кампанию по времени старта, поэтому ориентируемся только на даты
+                let open = started;
                 // «финальная награда» — только для самой кампании GTA6 и не для
                 // подписочных бейджей (у них своё условие)
                 let note = if campaign_has_paid
