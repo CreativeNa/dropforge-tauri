@@ -6099,8 +6099,29 @@ fn inventory_refresh(app: tauri::AppHandle) -> Value {
     snapshot_from_profile()
 }
 
-static LAST_PROGRESS_REFRESH: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// Принудительное обновление списка бейджей: перечитываем каталог кампаний и
+/// инвентарь Twitch (полученные награды, значки), затем отдаём свежий снапшот.
+#[tauri::command]
+fn badges_refresh(app: tauri::AppHandle) -> Value {
+    log_info("Бейджи: обновление запущено");
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let _ = handle.emit("refresh", json!({ "active": true }));
+        if let Err(error) = refresh_catalog() {
+            eprintln!("refresh error: {error}");
+        }
+        match refresh_progress() {
+            Ok(_) => log_info("Бейджи: инвентарь обновлён"),
+            Err(error) => log_info(format!("Бейджи: инвентарь недоступен ({error})")),
+        }
+        let snapshot = snapshot_from_profile();
+        let _ = handle.emit("refresh", json!({ "active": false }));
+        let _ = handle.emit("state", snapshot);
+    });
+    snapshot_from_profile()
+}
 
+static LAST_PROGRESS_REFRESH: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 fn progress_refresh_due() -> bool {
     let mut last = LAST_PROGRESS_REFRESH.lock().unwrap();
     let due = last.map(|at| at.elapsed() >= std::time::Duration::from_secs(300)).unwrap_or(true);
@@ -6727,6 +6748,7 @@ fn main() {
             app_snapshot,
             app_snapshot_stamp,
             inventory_refresh,
+            badges_refresh,
             auth_login_device,
             auth_login_token,
             auth_logout,

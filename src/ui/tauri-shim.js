@@ -28,6 +28,7 @@
     loginWithBrowser: () => call('auth_login_browser'),
     logout: () => call('auth_logout'),
     refresh: () => call('inventory_refresh'),
+  badgesRefresh: () => call('badges_refresh'),
     start: () => call('farm_start'),
     farmGame: (slug) => call('farm_game', { slug }),
     clearQueue: () => call('farm_clear'),

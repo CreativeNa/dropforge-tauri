@@ -649,10 +649,11 @@ function topbar() {
       ? `<div class="search">${ICONS.search}<input id="search" placeholder="Поиск игры" value="${esc(state.query)}" />${state.query ? '<button class="search-clear" data-action="clear-search" title="Сбросить фильтр"><svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><path d="M1.5 1.5 8.5 8.5M8.5 1.5 1.5 8.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>' : ''}</div>`
       : '';
 
+  const refreshView = state.view === 'drops' || state.view === 'badges';
   const refresh =
-    state.view === 'drops'
+    refreshView
       ? `<div class="refresh-block">
-           <button class="btn-ghost" data-action="refresh" ${isBusy('refresh') ? 'disabled' : ''}>
+           <button class="btn-ghost" data-action="${state.view === 'badges' ? 'badges-refresh' : 'refresh'}" ${isBusy('refresh') ? 'disabled' : ''}>
              ${isBusy('refresh') ? '<span class="spinner"></span>' : ICONS.refresh} Обновить
            </button>
            <div class="refresh-time">Обновлено ${snapshot.lastRefresh ? new Date(snapshot.lastRefresh).toLocaleTimeString('ru-RU') : '—'}</div>
@@ -1807,6 +1808,12 @@ const actions = {
       applySnapshot(snapshot);
     });
   },
+  async 'badges-refresh'() {
+    await withBusy('refresh', async () => {
+      const snapshot = await api.badgesRefresh();
+      applySnapshot(snapshot);
+    });
+  },
   async start() {
     await withBusy('farm', async () => {
       applySnapshot(await api.start());
@@ -2484,12 +2491,12 @@ async function boot() {
           if (payload.active) {
             refreshStartedAt = Date.now();
             setBusy('refresh', true);
-            if (state.view === 'drops') render();
+            if (state.view === 'drops' || state.view === 'badges') render();
           } else {
             const left = 900 - (Date.now() - refreshStartedAt);
             setTimeout(() => {
               setBusy('refresh', false);
-              if (state.view === 'drops') render();
+              if (state.view === 'drops' || state.view === 'badges') render();
             }, Math.max(0, left));
           }
           break;
