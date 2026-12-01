@@ -29,6 +29,17 @@ fn snapshot_from_profile() -> Value {
     let progress = read_json(progress_path()).unwrap_or(Value::Null);
     let minutes = progress.get("drops").cloned().unwrap_or(Value::Null);
 
+    let claimed_ids: std::collections::HashSet<String> = progress
+        .get("claimedBenefits")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().map(|value| text_of(Some(value))).collect())
+        .unwrap_or_default();
+    let owned_titles: std::collections::HashSet<String> = progress
+        .get("availableBadges")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().map(|item| text_of(item.get("title"))).collect())
+        .unwrap_or_default();
+
     let campaigns: Vec<Value> = cache
         .get("campaigns")
         .and_then(Value::as_array)
@@ -40,27 +51,56 @@ fn snapshot_from_profile() -> Value {
             if let Some(drops) = view.get_mut("drops").and_then(Value::as_array_mut) {
                 for drop in drops.iter_mut() {
                     let drop_id = text_of(drop.get("id"));
-                    let Some(state) = minutes.get(&drop_id) else { continue };
-                    let current = state.get("currentMinutes").and_then(Value::as_f64).unwrap_or(0.0);
                     let required = drop.get("requiredMinutes").and_then(Value::as_f64).unwrap_or(0.0);
-                    let is_badge_only = drop
+                    let benefits = drop
                         .get("benefits")
                         .and_then(Value::as_array)
-                        .map(|benefits| {
-                            !benefits.is_empty()
-                                && benefits.iter().all(|b| {
-                                    text_of(b.get("type")) == "BADGE"
-                                        || b.get("badge").and_then(Value::as_bool).unwrap_or(false)
-                                })
-                        })
-                        .unwrap_or(false);
+                        .cloned()
+                        .unwrap_or_default();
+                    let is_badge_only = !benefits.is_empty()
+                        && benefits.iter().all(|b| {
+                            text_of(b.get("type")) == "BADGE"
+                                || b.get("badge").and_then(Value::as_bool).unwrap_or(false)
+                        });
+                    let claimed_by_inventory = !benefits.is_empty()
+                        && benefits.iter().all(|b| {
+                            let bid = text_of(b.get("id"));
+                            let bname = text_of(b.get("name"));
+                            (!bid.is_empty() && claimed_ids.contains(&bid))
+                                || (is_badge_only && !bname.is_empty() && owned_titles.contains(&bname))
+                        });
+                    let state = minutes.get(&drop_id);
+                    if state.is_none() && !claimed_by_inventory {
+                        continue;
+                    }
+                    let current = state
+                        .and_then(|s| s.get("currentMinutes"))
+                        .and_then(Value::as_f64)
+                        .unwrap_or(if claimed_by_inventory { required } else { 0.0 });
                     let completed = required > 0.0 && current >= required;
                     // Бейджи Twitch выдаёт автоматически по достижении минут — клеймить их не нужно
-                    let claimed = state.get("isClaimed").and_then(Value::as_bool).unwrap_or(false)
+                    let claimed = claimed_by_inventory
+                        || state
+                            .and_then(|s| s.get("isClaimed"))
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
                         || (is_badge_only && completed);
-                    let progress_ratio = if required > 0.0 { (current / required).min(1.0) } else { 0.0 };
-                    drop["currentMinutes"] = json!(current.min(required).max(0.0));
-                    drop["remainingMinutes"] = json!((required - current).max(0.0));
+                    let display_current = if claimed && required > 0.0 {
+                        required
+                    } else if required > 0.0 {
+                        current.min(required).max(0.0)
+                    } else {
+                        0.0
+                    };
+                    let progress_ratio = if claimed {
+                        1.0
+                    } else if required > 0.0 {
+                        (current / required).min(1.0)
+                    } else {
+                        0.0
+                    };
+                    drop["currentMinutes"] = json!(display_current);
+                    drop["remainingMinutes"] = json!(if claimed { 0.0 } else { (required - current).max(0.0) });
                     drop["progress"] = json!(progress_ratio);
                     drop["isClaimed"] = json!(claimed);
                     drop["canClaim"] = json!(!claimed && completed && !is_badge_only);
