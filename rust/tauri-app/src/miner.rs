@@ -285,6 +285,9 @@ fn allowed_channel_for(token: &str, slug: &str) -> Option<(String, String)> {
     None
 }
 
+static STALE_CHANNELS: std::sync::LazyLock<Mutex<Vec<String>>> =
+    std::sync::LazyLock::new(|| Mutex::new(Vec::new()));
+
 fn pick_channel(token: &str, slug: &str) -> Option<(String, String)> {
     // локальная кампания канала: смотрим именно этот канал
     if let Some(login) = slug.strip_prefix("local:") {
@@ -369,7 +372,13 @@ fn pick_channel(token: &str, slug: &str) -> Option<(String, String)> {
             })
             .collect();
         channels.sort_by(|a, b| b.0.cmp(&a.0));
-        if let Some(found) = channels.first().map(|(_, id, login)| (id.clone(), login.clone())) {
+        let skipped = STALE_CHANNELS.lock().unwrap().clone();
+        if let Some(found) = channels
+            .iter()
+            .find(|(_, _, login)| !skipped.iter().any(|s| s.eq_ignore_ascii_case(login)))
+            .or_else(|| channels.first())
+            .map(|(_, id, login)| (id.clone(), login.clone()))
+        {
             return Some(found);
         }
     }
@@ -526,6 +535,8 @@ fn start_miner_on(app: Option<tauri::AppHandle>, slug: &str, preferred: Option<&
                     let reader = std::io::BufReader::new(stdout);
                     let tick_limit = debug_env("DROPFORGE_TICKS").and_then(|value| value.parse::<usize>().ok());
                     let mut ticks = 0usize;
+                    let mut last_minutes: Option<f64> = None;
+                    let mut stale_ticks = 0usize;
                     for line in reader.lines().map_while(Result::ok) {
                         let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
                         if event.get("event").and_then(Value::as_str) != Some("tick") {
@@ -558,6 +569,37 @@ fn start_miner_on(app: Option<tauri::AppHandle>, slug: &str, preferred: Option<&
                         *LAST_TICK.lock().unwrap() = Some(std::time::Instant::now());
                         if let Some(minutes) = minutes {
                             record_watch_progress(&slug_owned, &drop_id, minutes);
+                        }
+                        if !is_local_campaign {
+                            let progressed = match (last_minutes, minutes) {
+                                (Some(prev), Some(curr)) => curr > prev,
+                                (None, Some(_)) => true,
+                                _ => false,
+                            };
+                            if progressed {
+                                stale_ticks = 0;
+                                last_minutes = minutes;
+                            } else {
+                                stale_ticks += 1;
+                                if stale_ticks >= 3 {
+                                    {
+                                        let mut skipped = STALE_CHANNELS.lock().unwrap();
+                                        if !skipped.iter().any(|s| s.eq_ignore_ascii_case(&login_for_thread)) {
+                                            skipped.push(login_for_thread.clone());
+                                        }
+                                        if skipped.len() > 12 {
+                                            skipped.remove(0);
+                                        }
+                                    }
+                                    let msg = format!(
+                                        "Канал {login_for_thread} не даёт прогресса 3 тика подряд — меняю канал"
+                                    );
+                                    log_warn(&msg);
+                                    push_log("warn", msg);
+                                    let _ = start_miner(handle.clone(), &slug_owned);
+                                    return;
+                                }
+                            }
                         }
                         if let Some(handle) = &handle {
                             let _ = handle.emit("state", snapshot_from_profile());

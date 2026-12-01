@@ -558,6 +558,14 @@ fn main() {
                         save_farm_state(false, "", "");
                         return;
                     }
+                    if !game.starts_with("local:") && !farm_target_available(&game) {
+                        push_log(
+                            "info",
+                            format!("Автовозобновление: в {game} все награды уже получены — фарм не возобновляю"),
+                        );
+                        save_farm_state(false, "", "");
+                        return;
+                    }
                     let queue = settings_games();
                     let mut games = queue;
                     if !games.iter().any(|slug| slug == &game) {
@@ -633,6 +641,21 @@ fn main() {
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {
                         if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.unminimize();
+                            let bad_pos = window
+                                .outer_position()
+                                .map(|p| p.x < -10000 || p.y < -10000)
+                                .unwrap_or(false);
+                            let bad_size = window
+                                .inner_size()
+                                .map(|s| s.width < 400 || s.height < 300)
+                                .unwrap_or(false);
+                            if bad_size {
+                                let _ = window.set_size(tauri::LogicalSize::new(1080.0, 720.0));
+                            }
+                            if bad_pos || bad_size {
+                                let _ = window.center();
+                            }
                             let _ = window.show();
                             let _ = window.set_focus();
                         }

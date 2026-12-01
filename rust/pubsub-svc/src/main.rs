@@ -12,7 +12,7 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
 const PUBSUB_URL: &str = "wss://pubsub-edge.twitch.tv/v1";
-const PING_EVERY: Duration = Duration::from_secs(60);
+const PING_EVERY: Duration = Duration::from_secs(25);
 
 /// Строка события сразу уходит читателю: stdout в пайпе буферизуется блоками.
 fn emit(value: &Value) {
@@ -111,6 +111,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 break;
             }
             _ = ping.tick() => {
+                sink.send(Message::Ping(Vec::new().into())).await?;
                 sink.send(Message::Text(json!({ "type": "PING" }).to_string().into())).await?;
                 emit(&json!({ "event": "ping-sent" }));
             }

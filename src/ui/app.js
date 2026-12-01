@@ -522,9 +522,10 @@ function liveProgress() {
   const watch = state.snapshot?.watch;
   const farming = Boolean(state.snapshot?.status?.running);
   const liveWatch = farming && watch && watch.dropId === active?.id && watch.at ? watch : null;
+  const elapsedMin = liveWatch ? Math.max(0, (Date.now() - Date.parse(liveWatch.at)) / 60000) : 0;
   const watchedNow = liveWatch
-    ? Number(liveWatch.currentMinutes) + (Date.now() - Date.parse(liveWatch.at)) / 60000
-    : active?.currentMinutes ?? 0;
+    ? Math.min(Number(active.requiredMinutes), Number(liveWatch.currentMinutes) + Math.min(0.95, elapsedMin))
+    : Math.min(Number(active?.requiredMinutes ?? 0), Number(active?.currentMinutes ?? 0));
   const remaining = active ? Math.max(0, active.requiredMinutes - watchedNow) : 0;
   state.liveAnchor = active && liveWatch
     ? { required: Number(active.requiredMinutes), base: Number(liveWatch.currentMinutes), at: Date.parse(liveWatch.at) }
@@ -2415,7 +2416,8 @@ function tickLiveCard() {
   const minutes = document.getElementById('live-minutes');
   const left = document.getElementById('live-remaining');
   if (!minutes && !left) return;
-  const watched = anchor.base + (Date.now() - anchor.at) / 60000;
+  const elapsed = Math.max(0, (Date.now() - anchor.at) / 60000);
+  const watched = Math.min(anchor.required, anchor.base + Math.min(0.95, elapsed));
   if (minutes) minutes.textContent = `${Math.floor(watched)}/${anchor.required} мин`;
   if (left) {
     const remaining = anchor.required - watched;
