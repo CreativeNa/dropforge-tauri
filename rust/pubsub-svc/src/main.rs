@@ -52,8 +52,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .cloned()
     };
 
-    // токен приходит первой строкой stdin: аргументы командной строки видны другим процессам
-    let mut token = value_of("--token").unwrap_or_default();
+    // токен приходит только первой строкой stdin: аргументы командной строки видны другим процессам
+    let mut token = String::new();
     if args.iter().any(|arg| arg == "--stdin-token") {
         use std::io::BufRead;
         let mut line = String::new();

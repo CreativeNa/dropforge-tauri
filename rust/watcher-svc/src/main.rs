@@ -122,10 +122,18 @@ fn text_value(value: &Value) -> String {
     }
 }
 
+fn is_trusted_hls_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let host = rest.split(['/', '?', ':']).next().unwrap_or("");
+    host.ends_with(".ttvnw.net") || host.ends_with(".twitch.tv")
+}
+
 fn http_lines(text: &str) -> Vec<String> {
     text.lines()
         .map(|line| line.trim())
-        .filter(|line| line.starts_with("http"))
+        .filter(|line| is_trusted_hls_url(line))
         .map(|line| line.to_string())
         .collect()
 }
@@ -180,7 +188,6 @@ fn watch_tick(
 
     let master = agent
         .get(&url)
-        .header("Connection", "close")
         .call()
         .map_err(|error| format!("master: {error}"))?
         .body_mut()
@@ -194,18 +201,21 @@ fn watch_tick(
 
     let chunklist = agent
         .get(variant_url)
-        .header("Connection", "close")
         .call()
         .map_err(|error| format!("variant: {error}"))?
         .body_mut()
         .read_to_string()
         .map_err(|error| format!("variant body: {error}"))?;
 
-    let chunks: Vec<String> = http_lines(&chunklist).into_iter().take(40).collect();
+    // Достаточно проверить до 3 последних сегментов вместо 40 последовательных HEAD
+    let chunks: Vec<String> = http_lines(&chunklist).into_iter().rev().take(3).collect();
     let mut ok = 0usize;
     for chunk in &chunks {
         match agent
             .head(chunk)
+            .config()
+            .timeout_global(Some(Duration::from_secs(5)))
+            .build()
             .header("Referer", &format!("https://www.twitch.tv/{login}"))
             .header("Origin", "https://www.twitch.tv")
             .call()
@@ -313,8 +323,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let minutes: u64 = value_of("--minutes").and_then(|v| v.parse().ok()).unwrap_or(5);
     let interval: u64 = value_of("--interval").and_then(|v| v.parse().ok()).unwrap_or(60);
     let user_id = value_of("--user").unwrap_or_default();
-    // токен приходит первой строкой stdin: аргументы командной строки видны другим процессам
-    let mut token = value_of("--token").unwrap_or_default();
+    // токен приходит только первой строкой stdin: аргументы командной строки видны другим процессам
+    let mut token = String::new();
     if args.iter().any(|arg| arg == "--stdin-token") {
         use std::io::BufRead;
         let mut line = String::new();

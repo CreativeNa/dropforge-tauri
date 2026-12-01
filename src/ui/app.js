@@ -15,6 +15,13 @@ document.addEventListener('contextmenu', (event) => {
   event.preventDefault();
 }, { capture: true });
 
+// CSP-совместимое удаление битых аватарок (вместо inline onerror)
+document.addEventListener('error', (event) => {
+  if (event.target instanceof HTMLImageElement && event.target.dataset.removeOnError) {
+    event.target.remove();
+  }
+}, { capture: true });
+
 // пока тянем ползунок, не перерисовываем интерфейс: иначе DOM-элемент
 // пересоздаётся и перетаскивание обрывается
 let sliderDragging = false;
@@ -607,7 +614,7 @@ function sidebar() {
       <div class="avatar-wrap">
         <div class="avatar">${esc(initials(auth?.user?.login))}</div>
         ${auth?.user?.avatarUrl
-          ? `<img class="avatar-img" src="${esc(auth.user.avatarUrl)}" alt="" loading="lazy" onerror="this.remove()" />`
+          ? `<img class="avatar-img" src="${esc(auth.user.avatarUrl)}" alt="" loading="lazy" data-remove-on-error="1" />`
           : ''}
       </div>
       <div class="account-meta">
@@ -1381,7 +1388,7 @@ function streaksView() {
       return `
       <div class="streak-card no-points${compact ? ' compact' : ''}" title="У канала нет баллов канала — фарм недоступен">
         <div class="streak-avatar">
-          ${channel.avatar ? `<img src="${esc(channel.avatar)}" alt="" loading="lazy" onerror="this.remove()" />` : esc((channel.login ?? '?').slice(0, 1).toUpperCase())}
+          ${channel.avatar ? `<img src="${esc(channel.avatar)}" alt="" loading="lazy" data-remove-on-error="1" />` : esc((channel.login ?? '?').slice(0, 1).toUpperCase())}
         </div>
         <div class="streak-nopoints-name">${esc(channel.login)}</div>
         <div class="streak-nopoints-note">канал не имеет баллов канала</div>
@@ -1405,7 +1412,7 @@ function streaksView() {
     return `
       <div class="streak-card${channel.live ? ' live' : ''}${channel.watchedToday ? ' done' : ''}${compact ? ' compact' : ''}${state.streakChannel === channel.login && !state.streakClosing ? ' active' : ''}" data-action="streak-card" data-login="${esc(channel.login)}">
         <div class="streak-avatar">
-          ${channel.avatar ? `<img src="${esc(channel.avatar)}" alt="" loading="lazy" onerror="this.remove()" />` : esc((channel.login ?? '?').slice(0, 1).toUpperCase())}
+          ${channel.avatar ? `<img src="${esc(channel.avatar)}" alt="" loading="lazy" data-remove-on-error="1" />` : esc((channel.login ?? '?').slice(0, 1).toUpperCase())}
         </div>
         <div class="streak-info">
           <div class="streak-name">${esc(channel.login)}${channel.live ? '<span class="streak-dot"></span>' : ''}</div>
