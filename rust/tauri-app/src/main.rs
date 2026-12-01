@@ -5136,7 +5136,6 @@ fn snapshot_from_profile() -> Value {
                     .unwrap_or(true);
                 // status в стороннем фиде отстаёт от реальности: Twitch открывает
                 // кампанию по времени старта, поэтому ориентируемся только на даты
-                let open = started;
                 // «финальная награда» — только для самой кампании GTA6 и не для
                 // подписочных бейджей (у них своё условие)
                 let note = if campaign_has_paid
@@ -5163,8 +5162,6 @@ fn snapshot_from_profile() -> Value {
                 };
                 let note = if !started {
                     "кампания ещё не началась".to_string()
-                } else if !open {
-                    "кампания ещё не открыта".to_string()
                 } else if evolution_note.is_empty() {
                     note.to_string()
                 } else {
@@ -5174,7 +5171,7 @@ fn snapshot_from_profile() -> Value {
                 // финальная награда кампании с платными дропами бесплатно не выдаётся
                 let blocked_paid = campaign_has_paid && minutes > 0.0 && subs <= 0.0;
                 let available =
-                    started && open && !paid && minutes > 0.0 && !blocked_evolution && !blocked_paid;
+                    started && !paid && minutes > 0.0 && !blocked_evolution && !blocked_paid;
                 badges.push(json!({
                     "id": benefit_id,
                     "name": benefit.get("name"),
