@@ -43,13 +43,27 @@ fn snapshot_from_profile() -> Value {
                     let Some(state) = minutes.get(&drop_id) else { continue };
                     let current = state.get("currentMinutes").and_then(Value::as_f64).unwrap_or(0.0);
                     let required = drop.get("requiredMinutes").and_then(Value::as_f64).unwrap_or(0.0);
-                    let claimed = state.get("isClaimed").and_then(Value::as_bool).unwrap_or(false);
+                    let is_badge_only = drop
+                        .get("benefits")
+                        .and_then(Value::as_array)
+                        .map(|benefits| {
+                            !benefits.is_empty()
+                                && benefits.iter().all(|b| {
+                                    text_of(b.get("type")) == "BADGE"
+                                        || b.get("badge").and_then(Value::as_bool).unwrap_or(false)
+                                })
+                        })
+                        .unwrap_or(false);
+                    let completed = required > 0.0 && current >= required;
+                    // Бейджи Twitch выдаёт автоматически по достижении минут — клеймить их не нужно
+                    let claimed = state.get("isClaimed").and_then(Value::as_bool).unwrap_or(false)
+                        || (is_badge_only && completed);
                     let progress_ratio = if required > 0.0 { (current / required).min(1.0) } else { 0.0 };
-                    drop["currentMinutes"] = json!(current);
+                    drop["currentMinutes"] = json!(current.min(required).max(0.0));
                     drop["remainingMinutes"] = json!((required - current).max(0.0));
                     drop["progress"] = json!(progress_ratio);
                     drop["isClaimed"] = json!(claimed);
-                    drop["canClaim"] = json!(!claimed && current >= required && required > 0.0);
+                    drop["canClaim"] = json!(!claimed && completed && !is_badge_only);
                 }
             }
             view
@@ -273,7 +287,10 @@ fn snapshot_from_profile() -> Value {
                 if badge_name.to_lowercase().contains("themed poke ball") {
                     continue;
                 }
-                let claimed = claimed_ids.contains(&benefit_id) || owned_titles.contains(&badge_name);
+                let drop_claimed = drop.get("isClaimed").and_then(Value::as_bool).unwrap_or(false);
+                let claimed = drop_claimed
+                    || claimed_ids.contains(&benefit_id)
+                    || owned_titles.contains(&badge_name);
                 let paid = subs > 0.0 || minutes <= 0.0;
                 // кампания могла быть объявлена заранее: до её старта бейдж ещё
                 // не выдают, и фармить его бессмысленно
