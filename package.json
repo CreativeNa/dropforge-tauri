@@ -1,0 +1,18 @@
+{
+  "name": "dropforge",
+  "productName": "DropForge",
+  "version": "1.3.21",
+  "private": true,
+  "description": "Автофарм Twitch Drops на Rust + Tauri: выбираете игру — приложение само смотрит стримы и забирает награды",
+  "type": "module",
+  "scripts": {
+    "tauri:dev": "cargo run --manifest-path rust/tauri-app/Cargo.toml",
+    "tauri:build": "cargo build --release --manifest-path rust/tauri-app/Cargo.toml",
+    "build:tauri": "node scripts/build-tauri.mjs",
+    "dev:ui": "node scripts/dev-ui.mjs",
+    "check": "node scripts/check-flow.mjs",
+    "release:tauri": "node scripts/release-tauri.mjs",
+    "watch": "cargo run --release --manifest-path rust/watcher-svc/Cargo.toml --",
+    "pubsub": "cargo run --release --manifest-path rust/pubsub-svc/Cargo.toml --"
+  }
+}
