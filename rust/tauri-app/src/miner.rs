@@ -368,7 +368,7 @@ fn pick_channel(token: &str, slug: &str) -> Option<(String, String)> {
                 Some((viewers, id, login))
             })
             .collect();
-        channels.sort_by_key(|(viewers, _, _)| *viewers);
+        channels.sort_by(|a, b| b.0.cmp(&a.0));
         if let Some(found) = channels.first().map(|(_, id, login)| (id.clone(), login.clone())) {
             return Some(found);
         }
@@ -479,6 +479,7 @@ fn start_miner_on(app: Option<tauri::AppHandle>, slug: &str, preferred: Option<&
     if let Some(mut child) = guard.take() {
         let _ = child.kill();
     }
+    let user_id = text_of(auth_state().get("userId"));
     let minutes = debug_env("DROPFORGE_WATCH_MINUTES").unwrap_or_else(|| "1440".to_string());
     let interval = debug_env("DROPFORGE_TICK_INTERVAL").unwrap_or_else(|| "60".to_string());
     let mut command = Command::new(&exe);
@@ -488,6 +489,8 @@ fn start_miner_on(app: Option<tauri::AppHandle>, slug: &str, preferred: Option<&
             &login,
             "--channel-id",
             &channel_id,
+            "--user",
+            &user_id,
             "--stdin-token",
             "--minutes",
             &minutes,
@@ -532,6 +535,15 @@ fn start_miner_on(app: Option<tauri::AppHandle>, slug: &str, preferred: Option<&
                             .get("progress")
                             .and_then(|progress| progress.get("currentMinutesWatched"))
                             .and_then(Value::as_f64);
+                        let spade = event.get("spadeStatus").and_then(Value::as_u64).unwrap_or(0);
+                        let chunks_ok = event.get("chunksOk").and_then(Value::as_u64).unwrap_or(0);
+                        let chunks_total = event.get("chunks").and_then(Value::as_u64).unwrap_or(0);
+                        if ticks == 0 || spade != 204 || minutes.is_none() {
+                            log_info(&format!(
+                                "Тик {login_for_thread}: spade={spade}, сегменты={chunks_ok}/{chunks_total}, прогресс={}",
+                                minutes.map(|m| format!("{m:.0} мин")).unwrap_or_else(|| "нет".to_string())
+                            ));
+                        }
                         // прогресс: обновляем минуты и отдаём снимок в UI
                         record_watch_minute(&slug_owned, 1.0);
                         bump_gta_day(&slug_owned, 1.0);

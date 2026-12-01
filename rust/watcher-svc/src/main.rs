@@ -207,8 +207,7 @@ fn watch_tick(
         .read_to_string()
         .map_err(|error| format!("variant body: {error}"))?;
 
-    // Достаточно проверить до 3 последних сегментов вместо 40 последовательных HEAD
-    let chunks: Vec<String> = http_lines(&chunklist).into_iter().rev().take(3).collect();
+    let chunks: Vec<String> = http_lines(&chunklist).into_iter().take(40).collect();
     let mut ok = 0usize;
     for chunk in &chunks {
         match agent
