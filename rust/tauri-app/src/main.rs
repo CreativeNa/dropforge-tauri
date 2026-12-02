@@ -668,10 +668,17 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // закрытие окна сворачивает в трей, как в Electron-версии
             if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+                let minimize = load_settings()
+                    .get("minimizeToTray")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                if minimize {
+                    api.prevent_close();
+                    let _ = window.hide();
+                } else {
+                    window.app_handle().exit(0);
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
