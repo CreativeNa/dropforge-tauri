@@ -675,7 +675,13 @@ fn main() {
                     .unwrap_or(true);
                 if minimize {
                     api.prevent_close();
-                    let _ = window.hide();
+                    let win = window.clone();
+                    let handle = window.app_handle().clone();
+                    let _ = handle.run_on_main_thread(move || {
+                        if let Err(err) = win.hide() {
+                            push_log("warn", format!("Скрытие окна в трей не удалось: {err}"));
+                        }
+                    });
                 } else {
                     window.app_handle().exit(0);
                 }
