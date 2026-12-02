@@ -131,6 +131,32 @@ fn first_badge_target() -> Option<(String, String)> {
 /// Есть ли в игре что фармить прямо сейчас: доступный и ещё не полученный бейдж.
 /// Нужно, чтобы после получения награды не продолжать смотреть канал, у которого
 /// прогресс уже обнулился.
+fn game_has_unclaimed_watch_drops(slug: &str) -> bool {
+    let snapshot = snapshot_from_profile();
+    let Some(campaigns) = snapshot.get("campaigns").and_then(Value::as_array) else {
+        return false;
+    };
+    for campaign in campaigns {
+        if campaign.get("expired").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        let cslug = text_of(campaign.get("game").and_then(|game| game.get("slug")));
+        if cslug != slug {
+            continue;
+        }
+        for drop in campaign.get("drops").and_then(Value::as_array).cloned().unwrap_or_default() {
+            let subs = drop.get("requiredSubs").and_then(Value::as_f64).unwrap_or(0.0);
+            let required = drop.get("requiredMinutes").and_then(Value::as_f64).unwrap_or(0.0);
+            let current = drop.get("currentMinutes").and_then(Value::as_f64).unwrap_or(0.0);
+            let claimed = drop.get("isClaimed").and_then(Value::as_bool).unwrap_or(false);
+            if subs <= 0.0 && required > 0.0 && !claimed && current < required {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn farm_target_available(slug: &str) -> bool {
     snapshot_from_profile()
         .get("badges")
@@ -274,14 +300,29 @@ fn start_background(app: tauri::AppHandle) {
                 .and_then(Value::as_array)
                 .map(|items| items.is_empty())
                 .unwrap_or(true);
-            if farm_running && farm_queue_empty {
+            if farm_running {
                 let farm_slug = text_of(STATUS.lock().unwrap().get("game"));
-                if !farm_slug.is_empty() && !farm_slug.starts_with("local:") && !farm_target_available(&farm_slug) {
+                let done = if farm_slug.is_empty() || farm_slug.starts_with("local:") {
+                    false
+                } else if farm_queue_empty {
+                    !farm_target_available(&farm_slug)
+                } else {
+                    !game_has_unclaimed_watch_drops(&farm_slug)
+                };
+                if done {
                     push_log(
                         "info",
                         format!("Фарм: в {farm_slug} награда получена — останавливаюсь"),
                     );
+                    if !farm_queue_empty {
+                        let mut settings = load_settings();
+                        if let Some(items) = settings.get_mut("games").and_then(Value::as_array_mut) {
+                            items.retain(|item| item.as_str() != Some(farm_slug.as_str()));
+                            let _ = save_settings(&settings);
+                        }
+                    }
                     stop_miner();
+                    let _ = app.emit("state", snapshot_from_profile());
                     if let Some((slug, name)) = first_badge_target() {
                         push_log("info", format!("Беру бесплатный бейдж: {name}"));
                         let _ = start_miner(Some(app.clone()), &slug);
