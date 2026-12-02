@@ -92,6 +92,16 @@ fn start_pubsub(app: tauri::AppHandle, state: &MinerState, token: String, user_i
                         let parsed: Value =
                             serde_json::from_str(&payload).unwrap_or(Value::Null);
                         let data = parsed.get("data").cloned().unwrap_or(Value::Null);
+                        let drop_id = text_of(data.get("drop_id"));
+                        if let Some(cur) = data.get("current_progress_min").and_then(Value::as_f64) {
+                            if !drop_id.is_empty() {
+                                let slug = text_of(STATUS.lock().unwrap().get("game"));
+                                if !slug.is_empty() {
+                                    record_watch_progress(&slug, &drop_id, cur);
+                                    let _ = handle.emit("state", snapshot_from_profile());
+                                }
+                            }
+                        }
                         let sitewide = data
                             .get("is_sitewide")
                             .and_then(Value::as_bool)

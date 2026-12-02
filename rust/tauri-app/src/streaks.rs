@@ -543,12 +543,29 @@ fn streak_resolve_local_drops() {
         if let Some(items) = data["channels"].as_array_mut() {
             for item in items {
                 let login = text_of(item.get("login"));
-                // подтверждённая запись могла оказаться глобальным дропом
+                // подтверждённая запись могла оказаться глобальным дропом, завершиться или устареть
                 let confirmed = item.get("localDrop").cloned().unwrap_or(Value::Null);
-                if !confirmed.is_null() && known_global_drop(&text_of(confirmed.get("dropId"))) {
-                    item["localDrop"] = Value::Null;
-                    changed = true;
-                    events.push(format!("{login} — это глобальный дроп, значок убран"));
+                if !confirmed.is_null() {
+                    let drop_id = text_of(confirmed.get("dropId"));
+                    let cur = confirmed.get("current").and_then(Value::as_f64).unwrap_or(0.0);
+                    let req = confirmed.get("required").and_then(Value::as_f64).unwrap_or(0.0);
+                    let at = chrono::DateTime::parse_from_rfc3339(&text_of(confirmed.get("at")))
+                        .map(|value| value.timestamp())
+                        .unwrap_or(0);
+                    let expired = at > 0 && chrono::Utc::now().timestamp() - at >= 24 * 3600;
+                    if known_global_drop(&drop_id) {
+                        item["localDrop"] = Value::Null;
+                        changed = true;
+                        events.push(format!("{login} — это глобальный дроп, значок убран"));
+                    } else if req > 0.0 && cur >= req {
+                        item["localDrop"] = Value::Null;
+                        changed = true;
+                        events.push(format!("{login} — локальный дроп получен, значок убран"));
+                    } else if expired {
+                        item["localDrop"] = Value::Null;
+                        changed = true;
+                        events.push(format!("{login} — локальный дроп устарел (>24ч), значок убран"));
+                    }
                 }
                 let pending = item.get("localDropPending").cloned().unwrap_or(Value::Null);
                 if pending.is_null() {
