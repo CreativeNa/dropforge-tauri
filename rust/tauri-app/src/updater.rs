@@ -1,5 +1,32 @@
 static VERIFIED_UPDATE: Mutex<Option<(String, String)>> = Mutex::new(None);
 
+fn installed_digest_path() -> PathBuf {
+    profile_dir().join("installed-digest.txt")
+}
+
+fn is_hotfix_available(latest: &str, asset_digest: &str, asset_updated_at: &str) -> bool {
+    if latest.is_empty() || latest != APP_VERSION || !asset_digest.starts_with("sha256:") {
+        return false;
+    }
+    if let Ok(saved) = std::fs::read_to_string(installed_digest_path()) {
+        let saved = saved.trim();
+        if !saved.is_empty() {
+            return saved != asset_digest.trim();
+        }
+    }
+    let asset_ts = chrono::DateTime::parse_from_rfc3339(asset_updated_at)
+        .map(|dt| dt.timestamp())
+        .unwrap_or(0);
+    let exe_ts = std::env::current_exe()
+        .ok()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    asset_ts > 0 && exe_ts > 0 && asset_ts > exe_ts + 120
+}
+
 #[tauri::command]
 fn update_check() -> Value {
     log_info("Обновление: проверка версии");
@@ -29,6 +56,7 @@ fn update_check() -> Value {
     let mut asset_name = String::new();
     let mut asset_size = 0u64;
     let mut asset_digest = String::new();
+    let mut asset_updated_at = String::new();
     for asset in release.get("assets").and_then(Value::as_array).cloned().unwrap_or_default() {
         let name = text_of(asset.get("name"));
         let digest = text_of(asset.get("digest"));
@@ -37,10 +65,12 @@ fn update_check() -> Value {
             asset_name = name;
             asset_size = asset.get("size").and_then(Value::as_u64).unwrap_or(0);
             asset_digest = digest;
+            asset_updated_at = text_of(asset.get("updated_at"));
             break;
         }
     }
-    let available = !latest.is_empty() && version_greater(&latest, APP_VERSION);
+    let hotfix = is_hotfix_available(&latest, &asset_digest, &asset_updated_at);
+    let available = (!latest.is_empty() && version_greater(&latest, APP_VERSION)) || hotfix;
     let allowed_prefix = format!("https://github.com/{UPDATE_REPO}/releases/download/");
     if available && asset_url.starts_with(&allowed_prefix) && asset_digest.starts_with("sha256:") {
         *VERIFIED_UPDATE.lock().unwrap_or_else(|e| e.into_inner()) = Some((asset_url.clone(), asset_digest.clone()));
@@ -189,6 +219,7 @@ fn update_install(app: tauri::AppHandle, _url: String, _digest: Option<String>) 
     if actual != expected {
         return json!({ "started": false, "error": "контрольная сумма не совпала — обновление отменено" });
     }
+    let _ = std::fs::write(installed_digest_path(), raw_digest.trim());
     if let Err(error) = std::fs::write(&zip_path, &bytes) {
         return json!({ "started": false, "error": error.to_string() });
     }
