@@ -412,16 +412,40 @@ fn refresh_progress() -> Result<Value, String> {
         }
     }
 
+    let prev = read_json(progress_path()).unwrap_or(Value::Null);
     let claimed = claimed_benefits(&token);
     let earned = earned_rewards(&token);
     let profile_badges = available_badges(&token);
+    // При сетевом сбое (например, сразу после выхода ноутбука из сна) запросы возвращают
+    // пустые списки — не затираем ими уже сохранённые полученные бейджи и прогресс.
+    let final_drops = if drops.is_empty() && campaigns_seen == 0 {
+        prev.get("drops").cloned().unwrap_or_else(|| json!({}))
+    } else {
+        Value::Object(drops)
+    };
+    let final_claimed = if claimed.is_empty() {
+        prev.get("claimedBenefits").cloned().unwrap_or_else(|| json!([]))
+    } else {
+        json!(claimed)
+    };
+    let final_earned = if earned.is_empty() {
+        prev.get("earnedRewards").cloned().unwrap_or_else(|| json!([]))
+    } else {
+        json!(earned)
+    };
+    let final_badges = if profile_badges.is_empty() {
+        prev.get("availableBadges").cloned().unwrap_or_else(|| json!([]))
+    } else {
+        json!(profile_badges)
+    };
     let payload = json!({
         "at": chrono::Utc::now().to_rfc3339(),
         "campaigns": campaigns_seen,
-        "drops": drops,
-        "claimedBenefits": claimed,
-        "earnedRewards": earned,
-        "availableBadges": profile_badges,
+        "drops": final_drops,
+        "claimedBenefits": final_claimed,
+        "earnedRewards": final_earned,
+        "availableBadges": final_badges,
+        "watch": prev.get("watch").cloned().unwrap_or(Value::Null),
     });
     std::fs::create_dir_all(profile_dir()).ok();
     std::fs::write(
