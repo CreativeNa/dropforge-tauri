@@ -763,7 +763,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{campaign_ends_at, write_atomic};
+    use super::{campaign_ends_at, prune_cached_campaigns, text_of, write_atomic, CACHE_MAX_CAMPAIGNS};
     use serde_json::json;
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
@@ -831,5 +831,52 @@ mod tests {
         assert!(campaign_ends_at(&json!({})).is_none());
         assert!(campaign_ends_at(&json!({ "endAt": "not-a-date" })).is_none());
         assert!(campaign_ends_at(&json!({ "endAt": null, "endsAt": "2026-11-27T09:00:00Z" })).is_some());
+    }
+
+    fn cached_campaign(id: &str, end: Option<String>, status: &str) -> serde_json::Value {
+        let mut campaign = json!({ "id": id, "status": status });
+        if let Some(end) = end {
+            campaign["endAt"] = json!(end);
+        }
+        campaign
+    }
+
+    #[test]
+    fn prune_cache_drops_expired_and_long_finished_campaigns() {
+        let now = chrono::Utc::now();
+        let recent = (now - chrono::Duration::hours(2)).to_rfc3339();
+        let old = (now - chrono::Duration::days(4)).to_rfc3339();
+        let future = (now + chrono::Duration::days(2)).to_rfc3339();
+        let mut campaigns = vec![
+            cached_campaign("future", Some(future.clone()), "ACTIVE"),
+            cached_campaign("recent", Some(recent), "ACTIVE"),
+            cached_campaign("old", Some(old), "ACTIVE"),
+            cached_campaign("expired", Some(future), "EXPIRED"),
+            cached_campaign("no-date", None, "ACTIVE"),
+        ];
+
+        prune_cached_campaigns(&mut campaigns);
+
+        let ids: Vec<String> = campaigns.iter().map(|c| text_of(c.get("id"))).collect();
+        assert_eq!(ids, vec!["future", "recent", "no-date"]);
+    }
+
+    #[test]
+    fn prune_cache_caps_entries_keeping_latest_endings() {
+        let now = chrono::Utc::now();
+        let mut campaigns: Vec<serde_json::Value> = (0..CACHE_MAX_CAMPAIGNS + 5)
+            .map(|index| {
+                let end = (now + chrono::Duration::minutes(index as i64)).to_rfc3339();
+                cached_campaign(&format!("c{index}"), Some(end), "ACTIVE")
+            })
+            .collect();
+
+        prune_cached_campaigns(&mut campaigns);
+
+        assert_eq!(campaigns.len(), CACHE_MAX_CAMPAIGNS);
+        let ids: Vec<String> = campaigns.iter().map(|c| text_of(c.get("id"))).collect();
+        assert!(!ids.contains(&"c0".to_string()), "самая ранняя кампания должна уйти");
+        assert!(!ids.contains(&"c4".to_string()));
+        assert!(ids.contains(&format!("c{}", CACHE_MAX_CAMPAIGNS + 4)));
     }
 }

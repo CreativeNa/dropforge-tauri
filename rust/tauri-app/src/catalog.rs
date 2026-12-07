@@ -525,6 +525,46 @@ fn prune_queue(campaigns: &[Value]) {
     }
 }
 
+/// Сколько дней держим в кэше кампании, которые уже закончились: по ним очередь
+/// понимает, что игра отработана, но вечно лежать в файле они не должны.
+const CACHE_KEEP_ENDED_DAYS: i64 = 3;
+/// Потолок числа кампаний в кэше — страховка от разрастания catalog-cache.json.
+const CACHE_MAX_CAMPAIGNS: usize = 400;
+
+/// Чистит кэш каталога от старых кампаний: помеченные EXPIRED и те, что
+/// закончились больше трёх дней назад. Свежие завершённые остаются — иначе
+/// очередь потеряет доказательство, что игра отработана.
+fn prune_cached_campaigns(campaigns: &mut Vec<Value>) {
+    let cutoff = chrono::Utc::now() - chrono::Duration::days(CACHE_KEEP_ENDED_DAYS);
+    campaigns.retain(|campaign| {
+        if campaign.get("status").and_then(Value::as_str) == Some("EXPIRED") {
+            return false;
+        }
+        // без даты окончания считаем кампанию живой: доказать обратное нельзя
+        campaign_ends_at(campaign)
+            .map(|end| end >= cutoff)
+            .unwrap_or(true)
+    });
+    if campaigns.len() <= CACHE_MAX_CAMPAIGNS {
+        return;
+    }
+    // оставляем то, что закончится позже: активная работа важнее истории
+    let mut order: Vec<usize> = (0..campaigns.len()).collect();
+    order.sort_by_key(|index| {
+        campaign_ends_at(&campaigns[*index])
+            .map(|end| end.timestamp())
+            .unwrap_or(i64::MAX)
+    });
+    let mut stale: Vec<usize> = order
+        .into_iter()
+        .take(campaigns.len() - CACHE_MAX_CAMPAIGNS)
+        .collect();
+    stale.sort_unstable();
+    for index in stale.into_iter().rev() {
+        campaigns.remove(index);
+    }
+}
+
 fn refresh_catalog() -> Result<Value, String> {
     if !is_logged_in() {
         return Err("нет активного входа".to_string());
@@ -695,6 +735,15 @@ fn refresh_catalog() -> Result<Value, String> {
     let _ = at;
     // каталог только что пришёл из сети — можно почистить очередь от завершившихся игр
     prune_queue(&campaigns);
+    // а из самого кэша убираем всё, что закончилось давно: очередь уже отработала
+    let before = campaigns.len();
+    prune_cached_campaigns(&mut campaigns);
+    if campaigns.len() != before {
+        log_info(format!(
+            "Кэш каталога: убрано {} старых кампаний",
+            before - campaigns.len()
+        ));
+    }
     let cache = json!({ "at": chrono::Utc::now().to_rfc3339(), "campaigns": campaigns });
     let dir = profile_dir();
     std::fs::create_dir_all(&dir).ok();

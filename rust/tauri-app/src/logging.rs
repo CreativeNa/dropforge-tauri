@@ -1,4 +1,4 @@
-const LOG_MAX_BYTES: u64 = 2_000_000;
+const LOG_MAX_BYTES: u64 = 1_200_000;
 const LOG_RETENTION_SECS: u64 = 7 * 24 * 60 * 60;
 static LOG_FILE_LOCK: Mutex<()> = Mutex::new(());
 
