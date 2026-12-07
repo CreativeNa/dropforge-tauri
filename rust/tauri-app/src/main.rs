@@ -763,7 +763,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{campaign_ends_at, prune_cached_campaigns, text_of, write_atomic, CACHE_MAX_CAMPAIGNS};
+    use super::{campaign_ends_at, prune_cached_campaigns, text_of, tray_tooltip_text, write_atomic, CACHE_MAX_CAMPAIGNS};
     use serde_json::json;
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
@@ -878,5 +878,29 @@ mod tests {
         assert!(!ids.contains(&"c0".to_string()), "самая ранняя кампания должна уйти");
         assert!(!ids.contains(&"c4".to_string()));
         assert!(ids.contains(&format!("c{}", CACHE_MAX_CAMPAIGNS + 4)));
+    }
+
+    #[test]
+    fn tray_tooltip_reports_streak_instead_of_idle() {
+        let streak = json!({ "login": "exigent_wires", "minutes": 0.0, "unlimited": true });
+        let text = tray_tooltip_text(false, "", "", 0.0, None, &streak);
+        assert_eq!(text, "DropForge — стрик: смотрю exigent_wires · без лимита");
+        let streak = json!({ "login": "stintik", "minutes": 12.0, "unlimited": false });
+        let text = tray_tooltip_text(false, "", "", 0.0, None, &streak);
+        assert_eq!(text, "DropForge — стрик: смотрю stintik · на 12 мин");
+    }
+
+    #[test]
+    fn tray_tooltip_reports_drop_farm_and_minutes() {
+        let text = tray_tooltip_text(true, "exigent_wires", "Aion 2", 42.4, Some(7), &json!({}));
+        assert_eq!(text, "DropForge — фарм идёт: exigent_wires / Aion 2 · 42 мин · проверка 7 с назад");
+    }
+
+    #[test]
+    fn tray_tooltip_idle_does_not_claim_zero_seconds_since_check() {
+        let idle = tray_tooltip_text(false, "", "", 0.0, None, &json!({}));
+        assert_eq!(idle, "DropForge — простой · проверок ещё не было");
+        let idle = tray_tooltip_text(false, "", "", 0.0, Some(12), &json!({}));
+        assert_eq!(idle, "DropForge — простой · проверка 12 с назад");
     }
 }

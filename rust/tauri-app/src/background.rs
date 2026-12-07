@@ -377,6 +377,47 @@ fn start_background(app: tauri::AppHandle) {
     });
 }
 
+/// Текст подсказки в трее. Дропы и стрики — разные движки, поэтому «простой»
+/// показываем только когда не работает ни один из них, иначе в трее висело
+/// «ничего не фармится», пока приложение смотрело канал ради баллов.
+fn tray_tooltip_text(
+    running: bool,
+    channel: &str,
+    game: &str,
+    minutes: f64,
+    idle_seconds: Option<u64>,
+    streak: &Value,
+) -> String {
+    let idle_suffix = match idle_seconds {
+        Some(seconds) => format!(" · проверка {seconds} с назад"),
+        None => String::new(),
+    };
+    if running {
+        return format!(
+            "DropForge — фарм идёт: {} / {} · {} мин{}",
+            if channel.is_empty() { "канал" } else { channel },
+            if game.is_empty() { "игра" } else { game },
+            minutes.round(),
+            idle_suffix
+        );
+    }
+    let login = text_of(streak.get("login"));
+    if !login.is_empty() {
+        let unlimited = streak.get("unlimited").and_then(Value::as_bool).unwrap_or(false);
+        let watched = streak.get("minutes").and_then(Value::as_f64).unwrap_or(0.0);
+        let left = if unlimited {
+            "без лимита".to_string()
+        } else {
+            format!("на {} мин", watched.round())
+        };
+        return format!("DropForge — стрик: смотрю {login} · {left}");
+    }
+    match idle_seconds {
+        Some(_) => format!("DropForge — простой{idle_suffix}"),
+        None => "DropForge — простой · проверок ещё не было".to_string(),
+    }
+}
+
 fn update_tray_tooltip(app: &tauri::AppHandle) {
     let Some(holder) = app.try_state::<TrayHolder>() else { return };
     let guard = holder.0.lock().unwrap();
@@ -388,22 +429,9 @@ fn update_tray_tooltip(app: &tauri::AppHandle) {
     let minutes = read_json(progress_path())
         .and_then(|progress| progress.get("watch").and_then(|watch| watch.get("currentMinutes")).and_then(Value::as_f64))
         .unwrap_or(0.0);
-    let idle_seconds = LAST_TICK
-        .lock()
-        .unwrap()
-        .map(|at| at.elapsed().as_secs())
-        .unwrap_or(0);
-    let text = if running {
-        format!(
-            "DropForge — фарм идёт: {} / {} · {} мин · проверка {} с назад",
-            if channel.is_empty() { "канал" } else { &channel },
-            if game.is_empty() { "игра" } else { &game },
-            minutes.round(),
-            idle_seconds
-        )
-    } else {
-        format!("DropForge — простой · последняя проверка {} с назад", idle_seconds)
-    };
+    let idle_seconds = LAST_TICK.lock().unwrap().map(|at| at.elapsed().as_secs());
+    let streak = STREAK_ACTIVE.lock().unwrap().clone();
+    let text = tray_tooltip_text(running, &channel, &game, minutes, idle_seconds, &streak);
     let short: String = text.chars().take(120).collect();
     let _ = tray.set_tooltip(Some(short.as_str()));
 }
