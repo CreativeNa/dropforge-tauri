@@ -122,17 +122,30 @@ fn restore_local_drops_from_logs() {
     let Ok(text) = std::fs::read_to_string(log_file_path()) else {
         return;
     };
+    let cutoff = chrono::Local::now().naive_local() - chrono::Duration::hours(24);
     let mut seen = std::collections::HashSet::new();
     for line in text.lines().rev() {
         let Some(index) = line.find("[drop-progress]:") else {
             continue;
         };
+        if let Some(ts) = line.get(..19) {
+            if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(ts, "%Y-%m-%d %H:%M:%S") {
+                if dt < cutoff {
+                    break;
+                }
+            }
+        }
         let raw = line[index + "[drop-progress]:".len()..].trim();
         let Ok(value) = serde_json::from_str::<Value>(raw) else {
             continue;
         };
         let data = value.get("data").cloned().unwrap_or(Value::Null);
         if data.get("is_sitewide").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        let current = data.get("current_progress_min").and_then(Value::as_f64).unwrap_or(0.0);
+        let required = data.get("required_progress_min").and_then(Value::as_f64).unwrap_or(0.0);
+        if required > 0.0 && current >= required {
             continue;
         }
         let channel_id = text_of(data.get("channel_id"));
@@ -142,8 +155,8 @@ fn restore_local_drops_from_logs() {
         streak_mark_local_drop(
             &channel_id,
             &text_of(data.get("drop_id")),
-            data.get("current_progress_min").and_then(Value::as_f64).unwrap_or(0.0),
-            data.get("required_progress_min").and_then(Value::as_f64).unwrap_or(0.0),
+            current,
+            required,
         );
     }
 }

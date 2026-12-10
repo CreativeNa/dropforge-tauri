@@ -673,15 +673,21 @@ fn main() {
                     .get("minimizeToTray")
                     .and_then(Value::as_bool)
                     .unwrap_or(true);
+                push_log("info", format!("CloseRequested: minimizeToTray={minimize}"));
                 if minimize {
                     api.prevent_close();
-                    let win = window.clone();
-                    let handle = window.app_handle().clone();
-                    let _ = handle.run_on_main_thread(move || {
-                        if let Err(err) = win.hide() {
-                            push_log("warn", format!("Скрытие окна в трей не удалось: {err}"));
+                    #[cfg(windows)]
+                    if let Ok(hwnd) = window.hwnd() {
+                        unsafe {
+                            windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+                                hwnd.0 as _,
+                                windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE,
+                            );
                         }
-                    });
+                    }
+                    if let Err(err) = window.hide() {
+                        push_log("warn", format!("Скрытие окна в трей не удалось: {err}"));
+                    }
                 } else {
                     window.app_handle().exit(0);
                 }

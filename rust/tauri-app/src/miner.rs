@@ -591,7 +591,7 @@ fn start_miner_on(app: Option<tauri::AppHandle>, slug: &str, preferred: Option<&
                                 last_minutes = minutes;
                             } else {
                                 stale_ticks += 1;
-                                if stale_ticks >= 3 {
+                                if stale_ticks >= 6 {
                                     {
                                         let mut skipped = STALE_CHANNELS.lock().unwrap();
                                         if !skipped.iter().any(|s| s.eq_ignore_ascii_case(&login_for_thread)) {
@@ -601,11 +601,10 @@ fn start_miner_on(app: Option<tauri::AppHandle>, slug: &str, preferred: Option<&
                                             skipped.remove(0);
                                         }
                                     }
-                                    let msg = format!(
-                                        "Канал {login_for_thread} не даёт прогресса 3 тика подряд — меняю канал"
+                                    push_log(
+                                        "warn",
+                                        format!("Канал {login_for_thread} не даёт прогресса 6 тиков подряд — меняю канал"),
                                     );
-                                    log_warn(&msg);
-                                    push_log("warn", msg);
                                     let _ = start_miner(handle.clone(), &slug_owned);
                                     return;
                                 }
