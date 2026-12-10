@@ -553,12 +553,47 @@ fn known_global_drop(drop_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Проверяет через Twitch GQL `DropsHighlightService_AvailableDrops`, действительно ли `drop_id`
+/// принадлежит локальной кампании канала `channel_id` (кампания есть на канале и ограничена
+/// allowlist'ом с этим каналом, а не является глобальным бейджем или общей кампанией игры).
+fn channel_has_local_drop(token: &str, channel_id: &str, drop_id: &str) -> bool {
+    if token.is_empty() || channel_id.is_empty() || drop_id.is_empty() {
+        return false;
+    }
+    let campaigns = available_drops(token, channel_id);
+    for campaign in campaigns {
+        let has_drop = campaign
+            .get("timeBasedDrops")
+            .and_then(Value::as_array)
+            .map(|drops| drops.iter().any(|d| text_of(d.get("id")) == drop_id))
+            .unwrap_or(false);
+        if !has_drop {
+            continue;
+        }
+        let allow = campaign.get("allow").unwrap_or(&Value::Null);
+        let allow_enabled = allow.get("isEnabled").and_then(Value::as_bool).unwrap_or(false);
+        let in_allowlist = allow
+            .get("channels")
+            .and_then(Value::as_array)
+            .map(|channels| {
+                !channels.is_empty()
+                    && channels.iter().any(|ch| text_of(ch.get("id")) == channel_id)
+            })
+            .unwrap_or(false);
+        if allow_enabled && in_allowlist {
+            return true;
+        }
+    }
+    false
+}
+
 /// Выкидывает ложные локальные кампании, которые могли записаться раньше.
 /// Разрешает кандидатов в локальные кампании: дроп сначала попадает в
-/// localDropPending и становится значком только если и после обновления
-/// инвентаря не оказался дропом глобальной кампании.
+/// localDropPending и становится значком только если подтверждён через
+/// `DropsHighlightService_AvailableDrops` как кампания с allowlist этого канала.
 fn streak_resolve_local_drops() {
     let mut events: Vec<String> = Vec::new();
+    let mut to_verify: Vec<(String, String)> = Vec::new();
     {
         let _guard = STREAK_DATA.lock().unwrap();
         let mut data = load_streaks();
@@ -594,7 +629,8 @@ fn streak_resolve_local_drops() {
                 if pending.is_null() {
                     continue;
                 }
-                if known_global_drop(&text_of(pending.get("dropId"))) {
+                let pending_drop_id = text_of(pending.get("dropId"));
+                if known_global_drop(&pending_drop_id) {
                     item["localDropPending"] = Value::Null;
                     changed = true;
                     continue;
@@ -603,14 +639,10 @@ fn streak_resolve_local_drops() {
                     .map(|value| value.timestamp())
                     .unwrap_or(0);
                 if chrono::Utc::now().timestamp() - at >= 90 {
-                    events.push(format!(
-                        "{login} — локальная кампания {}/{} мин",
-                        pending.get("current").and_then(Value::as_f64).unwrap_or(0.0),
-                        pending.get("required").and_then(Value::as_f64).unwrap_or(0.0)
-                    ));
-                    item["localDrop"] = pending;
-                    item["localDropPending"] = Value::Null;
-                    changed = true;
+                    let channel_id = text_of(item.get("id"));
+                    if !channel_id.is_empty() && !pending_drop_id.is_empty() {
+                        to_verify.push((channel_id, pending_drop_id));
+                    }
                 }
             }
         }
@@ -618,6 +650,50 @@ fn streak_resolve_local_drops() {
             save_streaks(&data);
         }
     }
+
+    // Сетевую проверку через Twitch GQL выполняем вне блокировки STREAK_DATA.
+    if !to_verify.is_empty() {
+        let token = load_token().unwrap_or_default();
+        let mut verified: std::collections::HashMap<(String, String), bool> =
+            std::collections::HashMap::new();
+        for (channel_id, drop_id) in to_verify {
+            let ok = channel_has_local_drop(&token, &channel_id, &drop_id);
+            verified.insert((channel_id, drop_id), ok);
+        }
+        let _guard = STREAK_DATA.lock().unwrap();
+        let mut data = load_streaks();
+        let mut changed = false;
+        if let Some(items) = data["channels"].as_array_mut() {
+            for item in items {
+                let pending = item.get("localDropPending").cloned().unwrap_or(Value::Null);
+                if pending.is_null() {
+                    continue;
+                }
+                let channel_id = text_of(item.get("id"));
+                let drop_id = text_of(pending.get("dropId"));
+                let Some(&is_local) = verified.get(&(channel_id, drop_id)) else {
+                    continue;
+                };
+                let login = text_of(item.get("login"));
+                if is_local {
+                    events.push(format!(
+                        "{login} — локальная кампания {}/{} мин",
+                        pending.get("current").and_then(Value::as_f64).unwrap_or(0.0),
+                        pending.get("required").and_then(Value::as_f64).unwrap_or(0.0)
+                    ));
+                    item["localDrop"] = pending;
+                } else {
+                    events.push(format!("{login} — дроп не принадлежит локальной кампании канала, пропущено"));
+                }
+                item["localDropPending"] = Value::Null;
+                changed = true;
+            }
+        }
+        if changed {
+            save_streaks(&data);
+        }
+    }
+
     for event in events {
         log_info(format!("Стрик: {event}"));
     }
