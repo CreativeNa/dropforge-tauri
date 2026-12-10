@@ -1,3 +1,8 @@
+// Модуль логирования и управления единственным экземпляром процесса.
+// Подключается в `main.rs` через `include!`: пишет события в `app.log` с ротацией,
+// хранит кольцевой буфер последних записей для UI и блокирует повторный запуск приложения.
+
+/// Максимальный размер `app.log` (~1.2 МБ) перед ротацией в `app.1.log`.
 const LOG_MAX_BYTES: u64 = 1_200_000;
 const LOG_RETENTION_SECS: u64 = 7 * 24 * 60 * 60;
 static LOG_FILE_LOCK: Mutex<()> = Mutex::new(());
@@ -54,6 +59,7 @@ fn write_log_line(level: &str, message: &str) {
     }
 }
 
+/// Пишет строку в `app.log` (с ротацией) и кладёт запись в буфер `LOGS` для UI (не более 500 записей).
 fn push_log(level: &str, message: String) {
     write_log_line(level, &message);
     let entry = json!({ "at": chrono::Utc::now().to_rfc3339(), "level": level, "message": message });
@@ -108,6 +114,8 @@ fn focus_existing_window() {
     }
 }
 
+/// Проверяет через именованный мьютекс Windows, запущена ли уже другая копия DropForge.
+/// Возвращает `true`, если экземпляр уже существует.
 fn single_instance() -> bool {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows_sys::Win32::System::Threading::CreateMutexW;

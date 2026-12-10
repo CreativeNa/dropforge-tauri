@@ -1,3 +1,8 @@
+/**
+ * Главный UI-модуль DropForge (Vanilla JS без фреймворков).
+ * Отрисовывает вкладки каталога, очереди фарма, бейджей, стриков, настроек и карточку
+ * активного фарма с оптимистичным таймером; общается с Rust-бэкендом через `window.dropforge`.
+ */
 const api = window.dropforge ?? null;
 
 // в приложении только левый клик: убираем контекстное меню WebView2
@@ -187,6 +192,7 @@ let refreshStartedAt = 0;
  * Первый чистый запуск или вход: каталога ещё нет — тянем его сами и держим
  * спиннер, пока бэкенд не пришлёт refresh.active = false.
  */
+/** Автоматически запускает `api.refresh()` при входе или устаревании каталога (>10 мин), не чаще одного раза за сессию. */
 function maybeAutoRefresh() {
   if (autoRefreshRunning) return;
   if (!state.snapshot?.auth?.loggedIn) return;
@@ -496,6 +502,7 @@ function queueBlock() {
 }
 
 /** Мини-панель прогресса текущего фарма — без открытия карточки игры. */
+/** Карточка активного фарма в сайдбаре: показывает текущий бесплатный дроп с оптимистичным таймером (+0.95 мин макс). */
 function liveProgress() {
   const snapshot = state.snapshot;
   const campaign = snapshot.campaigns.find((item) => item.farming) ?? null;
@@ -690,6 +697,7 @@ function tabCampaigns() {
 }
 
 /** Группирует кампании вкладки по игре — карточки строятся из них. */
+/** Группирует кампании по играм (`slug`), объединяя прогресс, статусы очереди и фильтруя платные-only игры. */
 function groupedGames() {
   const base = new Map((state.snapshot.games ?? []).map((game) => [game.slug, game]));
   const bySlug = new Map();
@@ -868,6 +876,7 @@ function gameCard(game, { hidden = false } = {}) {
 
 /* ------------------------------------------------------------- detail sheet */
 
+/** Боковая шторка выбранной игры: список её кампаний, дропов и кнопки управления очередью/фармом. */
 function sheet() {
   const snapshot = state.snapshot;
   const game = snapshot.games.find((item) => item.slug === state.sheetGame);
@@ -1020,6 +1029,7 @@ function subsWord(count) {
   return 'подписок';
 }
 
+/** Строка одного дропа внутри кампании: прогресс-бар, статус клейма и пометка платных наград за подписку. */
 function dropRow(drop) {
   const subs = Number(drop.requiredSubs ?? 0);
   const minutes = Number(drop.requiredMinutes ?? 0);

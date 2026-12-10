@@ -1,3 +1,7 @@
+/**
+ * Клиентская локализация интерфейса и логов (RU по умолчанию / EN из `locales/en.js`).
+ * Подключается до `app.js` и экспортирует функции перевода строк, дат и записей журнала.
+ */
 (function () {
   const PACK = window.DF_EN || {};
   const EN = PACK.strings || {};
@@ -48,6 +52,7 @@
 
   let lang = 'ru';
 
+  /** Переводит строку с RU на EN: сначала точное совпадение в словаре, затем regex-паттерны, месяцы и единицы времени. */
   function translateString(value) {
     if (lang !== 'en') return value;
     const key = normalize(value);
@@ -87,6 +92,7 @@
     }
   }
 
+  /** Рекурсивно переводит текстовые узлы и атрибуты внутри `root`, пропуская ветки с `data-no-translate`. */
   function localize(root) {
     if (lang !== 'en' || !root) return;
     if (root.querySelectorAll) {
@@ -121,6 +127,7 @@
     }
   }
 
+  /** Планирует перерисовку перевода на следующий `requestAnimationFrame` после мутаций DOM. */
   let scheduled = false;
   function schedule() {
     if (lang !== 'en' || scheduled) return;

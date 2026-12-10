@@ -1,3 +1,8 @@
+// Модуль диагностики и формирования баг-репортов.
+// Подключается в `main.rs`: собирает сведения о системе, сети, процессах и профиле,
+// маскирует имя пользователя Windows перед сохранением отчёта и отключает браузерные хоткеи WebView2.
+
+/// Маскирует путь профиля и имя пользователя Windows, чтобы логи и отчёты можно было безопасно отправлять.
 fn mask_text(text: &str) -> String {
     let mut result = text.to_string();
     if let Some(home) = std::env::var_os("USERPROFILE").and_then(|value| value.to_str().map(str::to_string)) {
@@ -113,6 +118,7 @@ fn disable_browser_accelerators(window: &tauri::WebviewWindow) {
     });
 }
 
+/// Tauri-команда: собирает полный диагностический отчёт, сохраняет его в `profile/diagnostics/` и возвращает в UI.
 #[tauri::command]
 fn diagnostics_report(app: tauri::AppHandle) -> Value {
     log_info("Диагностика: сбор отчёта");

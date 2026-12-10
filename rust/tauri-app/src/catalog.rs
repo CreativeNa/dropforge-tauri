@@ -1,3 +1,7 @@
+// Модуль каталога кампаний и синхронизации прогресса дропов.
+// Подключается в `main.rs`: загружает список кампаний (свежий источник + зеркало),
+// обновляет инвентарь и полученные бейджи через Twitch GQL и сохраняет кэш в профиль.
+
 fn http_json(url: &str) -> Option<Value> {
     let response = shared_http_agent().get(url).call().ok()?;
     let value: Value = response.into_body().read_json().ok()?;
@@ -373,6 +377,8 @@ fn claimed_benefits(token: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Обновляет `progress.json` (дропы в процессе, полученные награды и доступные бейджи через Twitch GQL).
+/// При сетевом сбое (например, после сна ПК) сохраняет предыдущие кэшированные данные, чтобы прогресс не обнулялся.
 fn refresh_progress() -> Result<Value, String> {
     let Some(token) = load_token() else {
         return Err("нужен вход в Twitch".into());
@@ -470,6 +476,7 @@ fn campaign_ends_at(campaign: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
     })
 }
 
+/// Удаляет из очереди `settings.games` игры, у которых больше нет активных кампаний в каталоге.
 fn prune_queue(campaigns: &[Value]) {
     let mut active: std::collections::HashSet<String> = std::collections::HashSet::new();
     for campaign in campaigns {
@@ -534,6 +541,7 @@ const CACHE_MAX_CAMPAIGNS: usize = 400;
 /// Чистит кэш каталога от старых кампаний: помеченные EXPIRED и те, что
 /// закончились больше трёх дней назад. Свежие завершённые остаются — иначе
 /// очередь потеряет доказательство, что игра отработана.
+/// Очищает `catalog-cache.json` от давно завершившихся кампаний и ограничивает размер кэша.
 fn prune_cached_campaigns(campaigns: &mut Vec<Value>) {
     let cutoff = chrono::Utc::now() - chrono::Duration::days(CACHE_KEEP_ENDED_DAYS);
     campaigns.retain(|campaign| {
@@ -565,6 +573,8 @@ fn prune_cached_campaigns(campaigns: &mut Vec<Value>) {
     }
 }
 
+/// Полностью обновляет каталог кампаний: пробует свежий источник (`dropsalerts.com`), при отказе —
+/// GitHub-зеркало, добавляет reward-кампании и локальные дропы, затем сохраняет `catalog-cache.json`.
 fn refresh_catalog() -> Result<Value, String> {
     if !is_logged_in() {
         return Err("нет активного входа".to_string());

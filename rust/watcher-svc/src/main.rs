@@ -1,8 +1,10 @@
-//! Сервис «просмотра» на Rust: плейлист → вариант → HEAD по сегментам → spade.
+//! Сервис «просмотра» на Rust: плейлист → вариант → HEAD по сегментам → spade → DropCurrentSessionContext.
+//! Запускается как отдельный sidecar-процесс из `dropforge-tauri` (`miner.rs` для дропов и
+//! `streaks_sessions.rs` для стриков) и общается с родителем через JSON-строки в stdout.
 //!
-//!   dropforge-watcher-svc --channel <login> [--minutes 5] [--interval 60]
+//!   dropforge-watcher-svc --channel <login> [--channel-id <id>] [--user <id>] [--minutes 5] [--interval 60]
 //!
-//! Печатает события строками JSON; видео не скачивается.
+//! Печатает события строками JSON; видео не скачивается (используются только HEAD-запросы).
 
 use base64::Engine;
 use serde_json::{json, Value};
@@ -23,6 +25,7 @@ fn emit(value: &Value) {
     let _ = std::io::stdout().flush();
 }
 
+/// Создаёт HTTP-клиент с браузерным User-Agent и общим таймаутом 20 с, чтобы зависший запрос не блокировал тик.
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
@@ -31,6 +34,7 @@ fn agent() -> ureq::Agent {
         .new_agent()
 }
 
+/// Запрашивает подписанный `PlaybackAccessToken` через Twitch GQL для доступа к HLS-плейлисту.
 fn playback_token(agent: &ureq::Agent, login: &str, auth: &str) -> Result<(String, String), String> {
     let body = json!([{
         "operationName": "PlaybackAccessToken",
@@ -74,12 +78,14 @@ fn playback_token(agent: &ureq::Agent, login: &str, auth: &str) -> Result<(Strin
     Ok((value.to_string(), signature.to_string()))
 }
 
+/// Метаданные текущего эфира, обязательные для события `minute-watched` в `spade`.
 struct StreamMeta {
     broadcast_id: String,
     game_id: String,
     game_name: String,
 }
 
+/// Получает `broadcast_id` и текущую игру стрима; возвращает `None`, если канал оффлайн.
 fn stream_meta(agent: &ureq::Agent, login: &str, token: &str) -> Option<StreamMeta> {
     let body = json!({
         "query": "query($login:String!){ user(login:$login){ stream { id game { id name } } } }",
@@ -122,6 +128,7 @@ fn text_value(value: &Value) -> String {
     }
 }
 
+/// Защита от SSRF: разрешаем переходы только на официальные CDN/домены Twitch.
 fn is_trusted_hls_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
@@ -171,6 +178,8 @@ fn current_drop(agent: &ureq::Agent, channel_id: &str, token: &str) -> Option<Va
         .cloned()
 }
 
+/// Выполняет один минутный цикл просмотра: HLS-плейлист, HEAD-запросы сегментов, отправка `minute-watched` в `spade`
+/// и (если не `points_only`) чтение актуального прогресса дропа.
 fn watch_tick(
     agent: &ureq::Agent,
     login: &str,
@@ -194,6 +203,8 @@ fn watch_tick(
         .read_to_string()
         .map_err(|error| format!("master body: {error}"))?;
 
+    // Берём последний вариант в мастер-плейлисте (обычно audio_only / минимальный битрейт) —
+    // для зачёта просмотра качество не важно, а нагрузка минимальна.
     let variants = http_lines(&master);
     let Some(variant_url) = variants.last() else {
         return Err("в мастер-плейлисте нет вариантов".into());
@@ -207,6 +218,7 @@ fn watch_tick(
         .read_to_string()
         .map_err(|error| format!("variant body: {error}"))?;
 
+    // Twitch проверяет обращения к сегментам плейлиста; 40 HEAD-запросов достаточно для стабильного зачёта минут.
     let chunks: Vec<String> = http_lines(&chunklist).into_iter().take(40).collect();
     let mut ok = 0usize;
     for chunk in &chunks {
@@ -259,6 +271,7 @@ fn watch_tick(
         Err(_) => 0,
     };
 
+    // В режиме стриков (`--points-only`) не дёргаем DropCurrentSessionContext — нужен только просмотр.
     let progress = if points_only {
         None
     } else {
@@ -353,6 +366,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Err(message) => {
                 errors += 1;
                 emit(&json!({ "event": "error", "message": message }));
+                // 4 ошибки подряд означают, что эфир упал или канал недоступен — выходим, чтобы родитель сменил канал.
                 if errors >= 4 {
                     emit(&json!({ "event": "stop", "reason": "stream-errors", "ticks": ticks }));
                     break;

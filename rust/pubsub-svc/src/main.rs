@@ -1,9 +1,11 @@
-//! PubSub-клиент Twitch на Rust: живой прогресс дропов вместо опроса.
+//! PubSub-клиент Twitch на Rust: живой прогресс дропов и статусы эфиров вместо частого опроса.
+//! Запускается как отдельный sidecar-процесс из `dropforge-tauri` (`miner.rs`) и общается с ним
+//! через JSON-строки в stdout (токен передаётся первой строкой в stdin).
 //!
-//!   dropforge-pubsub-svc --token <oauth> --user <id> [--seconds 20]
+//!   dropforge-pubsub-svc --stdin-token --user <id> [--topics a,b] [--seconds 20] [--exit-on-stdin-close]
 //!
-//! Подключается к `wss://pubsub-edge.twitch.tv/v1`, слушает
-//! `user-drop-events.<id>`, отвечает на PING и печатает события строками JSON.
+//! Подключается к `wss://pubsub-edge.twitch.tv/v1`, слушает `user-drop-events.<id>` и доп. топики,
+//! поддерживает соединение через PING/PONG и печатает события строками JSON.
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -12,6 +14,7 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
 const PUBSUB_URL: &str = "wss://pubsub-edge.twitch.tv/v1";
+/// Интервал keepalive-пингов: 25 с держит живыми NAT/VPN-соединения и укладывается в лимиты Twitch PubSub.
 const PING_EVERY: Duration = Duration::from_secs(25);
 
 /// Строка события сразу уходит читателю: stdout в пайпе буферизуется блоками.
@@ -111,6 +114,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 break;
             }
             _ = ping.tick() => {
+                // Отправляем оба уровня keepalive: WebSocket Ping держит TCP/NAT,
+                // а текстовый {"type":"PING"} требуется самим протоколом Twitch PubSub.
                 sink.send(Message::Ping(Vec::new().into())).await?;
                 sink.send(Message::Text(json!({ "type": "PING" }).to_string().into())).await?;
                 emit(&json!({ "event": "ping-sent" }));

@@ -1,3 +1,8 @@
+// Модуль глобального состояния и фоновых циклов приложения.
+// Подключается в `main.rs`: хранит мьютексы активных процессов/статуса, ищет sidecar-бинарники,
+// запускает периодическое обновление каталога, watchdog для вотчера/PubSub и обновление тултипа трея.
+
+/// Состояние дочерних процессов, зарегистрированное в `tauri::State`.
 struct MinerState {
     child: Mutex<Option<Child>>,
     pubsub: Mutex<Option<Child>>,
@@ -74,6 +79,7 @@ fn campaign_active(campaign: &Value, now: chrono::DateTime<chrono::Utc>) -> bool
 }
 
 /// Первый бесплатный неполученный бейдж, который можно фармить.
+/// Ищет первый доступный бесплатный неполученный бейдж для автофарма (когда `autoFarmBadges` включён).
 fn first_badge_target() -> Option<(String, String)> {
     let snapshot = snapshot_from_profile();
     let badges = snapshot.get("badges")?.as_array()?.clone();
@@ -131,6 +137,7 @@ fn first_badge_target() -> Option<(String, String)> {
 /// Есть ли в игре что фармить прямо сейчас: доступный и ещё не полученный бейдж.
 /// Нужно, чтобы после получения награды не продолжать смотреть канал, у которого
 /// прогресс уже обнулился.
+/// Проверяет, остались ли у игры неполученные бесплатные дропы за просмотр (`requiredMinutes > 0`).
 fn game_has_unclaimed_watch_drops(slug: &str) -> bool {
     let snapshot = snapshot_from_profile();
     let Some(campaigns) = snapshot.get("campaigns").and_then(Value::as_array) else {
@@ -172,6 +179,8 @@ fn farm_target_available(slug: &str) -> bool {
 }
 
 /// Если вотчер жив, но тиков нет — перезапускаем (не больше 3 раз за 10 минут).
+/// Фоновый watchdog вотчера: раз в 60 с проверяет `LAST_TICK`; если тиков нет > 180 с,
+/// перезапускает `watcher-svc` (не чаще 3 раз за 10 минут).
 fn start_watchdog(app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(60));
@@ -274,6 +283,8 @@ fn start_pubsub_watchdog(app: tauri::AppHandle) {
     });
 }
 
+/// Главный фоновый цикл: периодически обновляет каталог и прогресс, останавливает фарм при завершении
+/// всех дропов игры, переключает очередь и запускает автофарм бесплатных бейджей.
 fn start_background(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let mut last_refresh = std::time::Instant::now() - std::time::Duration::from_secs(3600);
@@ -436,6 +447,7 @@ fn update_tray_tooltip(app: &tauri::AppHandle) {
     let _ = tray.set_tooltip(Some(short.as_str()));
 }
 
+/// Фоновый поток, раз в 15 с обновляющий текст подсказки (tooltip) иконки в системном трее.
 fn start_tray_updater(app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
         update_tray_tooltip(&app);

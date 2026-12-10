@@ -1,9 +1,16 @@
+// Модуль автообновления через GitHub Releases.
+// Подключается в `main.rs`: проверяет новые версии и same-version хотфиксы по SHA-256 `digest`,
+// скачивает архив с проверкой контрольной суммы и запускает фоновый PowerShell-скрипт подмены бинарников.
+
+/// Кэш последнего проверенного бэкендом релиза `(url, digest)` — фронтенд не может подменить источник.
 static VERIFIED_UPDATE: Mutex<Option<(String, String)>> = Mutex::new(None);
 
 fn installed_digest_path() -> PathBuf {
     profile_dir().join("installed-digest.txt")
 }
 
+/// Определяет, вышел ли хотфикс под тем же номером версии: сравнивает `asset_digest` с `installed-digest.txt`,
+/// а при его отсутствии — время обновления ассета на GitHub с mtime текущего `.exe` (+120 с запас).
 fn is_hotfix_available(latest: &str, asset_digest: &str, asset_updated_at: &str) -> bool {
     if latest.is_empty() || latest != APP_VERSION || !asset_digest.starts_with("sha256:") {
         return false;
@@ -27,6 +34,7 @@ fn is_hotfix_available(latest: &str, asset_digest: &str, asset_updated_at: &str)
     asset_ts > 0 && exe_ts > 0 && asset_ts > exe_ts + 120
 }
 
+/// Tauri-команда: запрашивает последний релиз на GitHub и проверяет наличие новой версии или хотфикса.
 #[tauri::command]
 fn update_check() -> Value {
     log_info("Обновление: проверка версии");
@@ -148,6 +156,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
+/// RAII-страж временной папки обновления: удаляет её при ошибке до запуска PowerShell-скрипта.
 struct TempDirGuard(Option<PathBuf>);
 
 impl TempDirGuard {
@@ -164,6 +173,7 @@ impl Drop for TempDirGuard {
     }
 }
 
+/// Tauri-команда: скачивает проверенный zip-архив, сверяет SHA-256, запускает PowerShell-обновлятор и закрывает приложение.
 #[tauri::command]
 fn update_install(app: tauri::AppHandle, _url: String, _digest: Option<String>) -> Value {
     // URL и контрольную сумму берём только из проверенного бэкендом релиза GitHub,

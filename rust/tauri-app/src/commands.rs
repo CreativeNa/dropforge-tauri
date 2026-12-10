@@ -1,3 +1,8 @@
+// Модуль Tauri-команд (`#[tauri::command]`), доступных фронтенду через `tauri-shim.js`.
+// Подключается в `main.rs`: обрабатывает действия пользователя (настройки, очередь игр,
+// старт/стоп фарма, клейм дропов, обновление каталога, работу со стриками и буфером обмена).
+
+/// Tauri-команда: применяет частичный патч к `settings.json`; при смене `refreshMinutes` обновляет каталог в фоне.
 #[tauri::command]
 fn settings_save(app: tauri::AppHandle, patch: Value) -> Value {
     log_info(format!("Настройки: {}", patch.to_string().chars().take(300).collect::<String>()));
@@ -23,6 +28,7 @@ fn settings_save(app: tauri::AppHandle, patch: Value) -> Value {
     }
 }
 
+/// Tauri-команда: добавляет или убирает игру (`slug`) из очереди фарма в `settings.json`.
 #[tauri::command]
 fn games_toggle(slug: String) -> Value {
     log_info(format!("Игры: переключение {slug}"));
@@ -155,6 +161,7 @@ const HASH_DETAILS: &str = "039277bf98f3130929262cc7c6efd9c141ca3749cb6dca442fc8
 const HASH_CLAIM: &str = "a455deea71bdc9015b78eb49f4acfbce8baa7ccbedd28e549bb025bd0f751930";
 
 /// Забирает все готовые награды: идёт по кампаниям из инвентаря и их деталям.
+/// Собирает все готовые к получению дропы через Twitch GQL `DropsPage_ClaimDropRewards` и обновляет `progress.json`.
 fn claim_all() -> Value {
     let Some(token) = load_token() else {
         return json!({ "error": "нужен вход в Twitch" });
@@ -228,6 +235,7 @@ fn drops_claim_all(app: tauri::AppHandle) -> Value {
 }
 
 
+/// Tauri-команда: запускает фарм текущей очереди игр (или первой доступной) в фоновом потоке.
 #[tauri::command]
 fn farm_start(app: tauri::AppHandle) -> Value {
     let settings = read_json(profile_dir().join("settings.json")).unwrap_or(Value::Null);
@@ -266,6 +274,7 @@ fn farm_start(app: tauri::AppHandle) -> Value {
     snapshot
 }
 
+/// Tauri-команда: останавливает активный фарм и очищает состояние автовозобновления.
 #[tauri::command]
 fn farm_stop(app: tauri::AppHandle) -> Value {
     let _ = stop_miner();
@@ -373,6 +382,7 @@ fn reset_profile() {
     let _ = std::fs::create_dir_all(&profile);
 }
 
+/// Tauri-команда: выходит из аккаунта, останавливает все sidecar-процессы и очищает локальные данные профиля.
 #[tauri::command]
 fn auth_logout(app: tauri::AppHandle) -> Value {
     log_info("Аккаунт: выход, сброс профиля");
@@ -396,6 +406,7 @@ fn auth_logout(app: tauri::AppHandle) -> Value {
     snapshot_from_profile()
 }
 
+/// Tauri-команда: принудительно обновляет каталог и прогресс дропов в фоне с отправкой события `refresh`.
 #[tauri::command]
 fn inventory_refresh(app: tauri::AppHandle) -> Value {
     log_info("Склад: обновление запущено");
@@ -480,6 +491,7 @@ fn catalog_stamp() -> String {
     format!("{:x}", hasher.finish())
 }
 
+/// Возвращает полный снимок состояния либо лёгкую дельту без `campaigns`, если `since` совпадает с текущим `catalog_stamp()`.
 fn snapshot_for_ui(since: Option<String>) -> Value {
     let mut snapshot = snapshot_from_profile();
     let stamp = catalog_stamp();
@@ -595,6 +607,7 @@ fn legacy_launch() -> Value {
 }
 
 /// Убрать старые файлы рядом с запущенной копией и вторую установку в Programs.
+/// Проверяет, является ли путь точкой повторной обработки Windows (symlink/junction), чтобы не удалять чужие папки.
 #[cfg(windows)]
 fn is_reparse_point(path: &std::path::Path) -> bool {
     use std::os::windows::fs::MetadataExt;
@@ -639,6 +652,7 @@ fn legacy_cleanup() {
 
 /// Кнопки, которым нужен движок: честно сообщаем, что ещё не подключено.
 /// Открывает ссылку в браузере без командной оболочки (никаких cmd/start).
+/// Безопасно открывает только `http://` и `https://` URL во внешнем браузере (защита от запуска произвольных протоколов).
 fn open_url(url: &str) -> bool {
     if !url.starts_with("https://") {
         return false;

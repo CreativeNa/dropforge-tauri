@@ -1,3 +1,9 @@
+// Модуль управления фармом дропов и PubSub-подпиской.
+// Подключается в `main.rs`: запускает sidecar-процессы `dropforge-pubsub-svc` и `dropforge-watcher-svc`,
+// подбирает стримы для кампании, обрабатывает тики просмотра и автоматически меняет зависшие каналы.
+
+/// Запускает sidecar `dropforge-pubsub-svc`, передаёт токен через stdin и в фоновом потоке
+/// разбирает события `drop-progress`, `stream-up`/`stream-down` и `commercial`.
 fn start_pubsub(app: tauri::AppHandle, state: &MinerState, token: String, user_id: String) {
     let Some(exe) = pubsub_exe() else {
         log_error("pubsub-svc не найден рядом с приложением");
@@ -174,6 +180,7 @@ fn find_service_exe(dir: &std::path::Path, name: &str, depth: usize) -> Option<s
     None
 }
 
+/// Выполняет persisted GraphQL-запрос к `gql.twitch.tv/gql` от имени авторизованного пользователя.
 fn gql_value(token: &str, operation: &str, hash: &str, variables: Value) -> Option<Value> {
     let agent = shared_http_agent();
     let body = json!([{
@@ -298,6 +305,8 @@ fn allowed_channel_for(token: &str, slug: &str) -> Option<(String, String)> {
 static STALE_CHANNELS: std::sync::LazyLock<Mutex<Vec<String>>> =
     std::sync::LazyLock::new(|| Mutex::new(Vec::new()));
 
+/// Подбирает живой канал с включёнными дропами для `slug`, сортируя по числу зрителей по убыванию
+/// и исключая каналы из `STALE_CHANNELS`. Возвращает `(login, channel_id)`.
 fn pick_channel(token: &str, slug: &str) -> Option<(String, String)> {
     // локальная кампания канала: смотрим именно этот канал
     if let Some(login) = slug.strip_prefix("local:") {
@@ -418,6 +427,8 @@ fn start_miner(app: Option<tauri::AppHandle>, slug: &str) -> Value {
 
 /// preferred — канал, который смотрели до перезапуска: если он ещё в эфире,
 /// возвращаемся на него, иначе берём любой живой канал кампании.
+/// Возвращает `true`, если у игры в каталоге остались только платные дропы (`requiredSubs > 0` или `requiredMinutes <= 0`).
+/// Используется как защита, чтобы бот не тратил время на кампании за подписку.
 fn game_has_only_paid_drops(slug: &str) -> bool {
     if slug.is_empty() || slug.starts_with("local:") {
         return false;
@@ -448,6 +459,8 @@ fn game_has_only_paid_drops(slug: &str) -> bool {
     total_drops > 0 && watch_drops == 0
 }
 
+/// Запускает `dropforge-watcher-svc` для игры `slug` (с приоритетом на `preferred` канал, если он в эфире)
+/// и поднимает поток чтения тиков stdout с отслеживанием `STALE_CHANNELS` и обновлением `progress.json`.
 fn start_miner_on(app: Option<tauri::AppHandle>, slug: &str, preferred: Option<&str>) -> Value {
     if game_has_only_paid_drops(slug) {
         let msg = "Награда платная (покупка/подписка) — фарм просмотром недоступен";
@@ -682,6 +695,7 @@ fn start_miner_on(app: Option<tauri::AppHandle>, slug: &str, preferred: Option<&
     }
 }
 
+/// Останавливает текущий процесс `watcher-svc`, сбрасывает `STATUS` в простой и очищает `farm-state.json`.
 fn stop_miner() -> Value {
     log_info("Фарм: остановка");
     save_farm_state(false, "", "");

@@ -1,3 +1,9 @@
+// Модуль планировщика и выполнения сессий Watch Streaks.
+// Подключается в `main.rs`: запускает короткие просмотры для продления серий через `watcher-svc`,
+// автоматически собирает бонусные сундуки баллов канала и дозаполняет баланс оборванных сессий.
+
+/// Завершает открытую сессию просмотра стрика для `login`: запрашивает итоговый баланс баллов
+/// вне блокировки `STREAK_DATA`, считает дельту и обновляет запись в `streaks.json`.
 fn finish_streak_session(login: &str, points_before: Option<u64>, app: Option<tauri::AppHandle>) {
     // уже закрыта другим потоком — ничего не делаем и не пишем дубль в журнал;
     // проверка под блокировкой (файл пишется не атомарно), startedAt — чтобы после сети
@@ -108,6 +114,7 @@ fn close_open_sessions(login: Option<&str>, points_after: Option<u64>) {
 /// после обновления, падения или зависания. Сначала берём баланс из следующей
 /// сессии того же канала (он и есть «сколько стало»), а для последней сессии
 /// спрашиваем Twitch один раз. Так в истории вместо прочерка появляется прирост.
+/// Дозаполняет `pointsAfter` у незакрытых/оборванных сессий после перезапуска или падения приложения.
 fn backfill_session_points(app: Option<tauri::AppHandle>) {
     let Some(token) = load_token() else { return };
     struct Planned {
@@ -353,6 +360,7 @@ fn record_chest(login: &str, earned: u64) {
     save_streaks(&data);
 }
 
+/// Фоновый поток: пока идёт просмотр стрика, периодически проверяет и забирает бонусные сундуки баллов канала.
 fn start_chest_claimer(app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
         // проверяем не по таймеру, а в случайные 4–7 минут (с секундами)
@@ -391,6 +399,8 @@ fn start_chest_claimer(app: tauri::AppHandle) {
     });
 }
 
+/// Запускает сессию просмотра стрика через `watcher-svc --points-only` на `seconds` секунд
+/// (или без лимита при `seconds == 0`), фиксирует стартовый баланс баллов и таймер автозавершения.
 fn start_streak_watch(app: Option<tauri::AppHandle>, login: &str, channel_id: &str, seconds: u64) -> Value {
     if streak_channel_points(login) == Some(false) {
         log_warn(format!("Стрик: {login} без баллов канала — фарм недоступен"));
@@ -581,6 +591,8 @@ fn streak_live_delay() -> std::time::Duration {
     std::time::Duration::from_millis(min_ms + pseudo_random(span_ms))
 }
 
+/// Фоновый планировщик Watch Streaks: периодически проверяет эфиры, очищает устаревшие локальные дропы
+/// и автоматически запускает просмотр следующего подходящего канала в эфире.
 fn start_streak_scheduler(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let mut ticks: u64 = 0;

@@ -1,3 +1,7 @@
+// Модуль авторизации Twitch и безопасного хранения OAuth-токена.
+// Подключается в `main.rs`: реализует вход через Device Code, браузер и ручной токен,
+// а на Windows шифрует токен в `tauri-auth.json` с помощью DPAPI (`CryptProtectData`).
+
 fn url_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -100,6 +104,8 @@ fn auth_path() -> PathBuf {
     profile_dir().join("tauri-auth.json")
 }
 
+/// Шифрует (`protect = true`) или расшифровывает данные через Windows DPAPI в контексте текущего пользователя.
+/// Выходной буфер выделяется Windows и обязан освобождаться через `LocalFree`.
 #[cfg(windows)]
 fn dpapi(data: &[u8], protect: bool) -> Option<Vec<u8>> {
     use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB};
@@ -176,6 +182,7 @@ fn base64_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Проверяет OAuth-токен через `/oauth2/validate` и возвращает `(login, user_id, client_id)`.
 fn validate_token(token: &str) -> Option<(String, String, String)> {
     let agent = shared_http_agent();
     let response: Value = agent
@@ -227,6 +234,8 @@ fn store_avatar(url: &str) {
     }
 }
 
+/// Валидирует токен, шифрует его через DPAPI (`enc:<base64>`), атомарно сохраняет в `tauri-auth.json`,
+/// подтягивает аватарку и обновляет кэш `AUTH_CACHE`.
 fn save_token(token: &str) -> Option<(String, String)> {
     let (login, user_id, client_id) = validate_token(token)?;
     let protected = dpapi(token.as_bytes(), true)?;
@@ -258,6 +267,7 @@ fn is_logged_in() -> bool {
     auth.get("token").is_some() || load_token().is_some()
 }
 
+/// Читает и расшифровывает OAuth-токен из `tauri-auth.json` (ожидает префикс `enc:`).
 fn load_token() -> Option<String> {
     let raw = read_json(auth_path())?;
     let encoded = text_of(raw.get("token"));
@@ -536,6 +546,7 @@ fn refresh_local_into_cache(token: &str) -> usize {
     found
 }
 
+/// Запрашивает список активных кампаний в процессе (`dropCampaignsInProgress`) через Twitch GQL `Inventory`.
 fn inventory_campaigns(token: &str) -> Vec<Value> {
     let agent = shared_http_agent();
     let body = json!([{

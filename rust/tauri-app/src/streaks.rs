@@ -1,3 +1,7 @@
+// Модуль управления подписками и сериями просмотров (Watch Streaks).
+// Подключается в `main.rs`: хранит состояние каналов в `streaks.json`, проверяет эфиры,
+// отслеживает локальные кампании каналов (с защитой от ложных и устаревших записей) и формирует данные для UI.
+
 fn streak_path() -> PathBuf {
     profile_dir().join("streaks.json")
 }
@@ -80,6 +84,8 @@ fn streak_seconds_bounds() -> (u64, u64) {
     (((min * 60.0).round() as u64).max(60), ((max * 60.0).round() as u64).max(60))
 }
 
+/// Выбирает случайную длительность следующей сессии стрика в заданных настройками границах,
+/// избегая повторения предыдущей длительности для естественного паттерна просмотров.
 fn next_duration_seconds() -> u64 {
     let (min, max) = streak_seconds_bounds();
     if max <= min {
@@ -240,6 +246,7 @@ fn fetch_watch_streaks(token: &str, logins: &[String]) -> std::collections::Hash
     result
 }
 
+/// Опрашивает Twitch Helix и GQL: обновляет статус эфира (`live`, `broadcastId`) и счётчики серий (`streak`) для всех подписок.
 fn refresh_streak_live() {
     let _guard = STREAK_DATA.lock().unwrap();
     let token = match load_token() {
@@ -316,6 +323,7 @@ fn refresh_streak_live() {
     refresh_streak_points(3);
 }
 
+/// Загружает список отслеживаемых каналов пользователя через Twitch Helix `channels/followed` и сохраняет в `streaks.json`.
 fn refresh_follows() -> Result<usize, String> {
     let token = load_token().ok_or("нет входа")?;
     let agent = shared_http_agent();
@@ -525,6 +533,8 @@ fn collect_global_drop_ids() -> std::collections::HashSet<String> {
 
 /// Дроп принадлежит глобальной кампании? `is_sitewide` тут не помощник: у
 /// кампаний с ограничением по каналам он тоже false.
+/// Проверяет, принадлежит ли `drop_id` глобальной кампании (кэш `GLOBAL_DROPS` обновляется раз в 10 мин),
+/// чтобы не помечать обычные дропы как локальную кампанию канала.
 fn known_global_drop(drop_id: &str) -> bool {
     if drop_id.is_empty() {
         return false;

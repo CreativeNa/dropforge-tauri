@@ -1,10 +1,10 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-//! Шелл на Tauri: окно с текущим UI DropForge и данными из портативного профиля.
+//! Главный модуль приложения DropForge (Tauri 2).
 //!
-//! Команды повторяют контракт preload-моста Electron. Пока сеть и фарм живут
-//! в отдельных сервисах, Tauri читает профиль (`data/profile`) и отдаёт снимок;
-//! кнопки, которым нужен движок, честно отвечают «пока не подключено».
+//! Инициализирует окно WebView2, иконку в трее, общие HTTP-клиенты и портативный профиль
+//! (`data/profile`), подключает все подсистемы через `include!` и запускает фоновые циклы
+//! (PubSub, каталог, стрики, watchdog и обновление тултипа трея).
 
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -59,6 +59,8 @@ fn debug_env(name: &str) -> Option<String> {
     }
 }
 
+/// Определяет корневую папку данных: в dev-режиме учитывает `DROPFORGE_DATA`,
+/// в релизе предпочитает портативную `<exe_dir>/data`, иначе `%APPDATA%/DropForge/data`.
 fn portable_root() -> PathBuf {
     // DROPFORGE_DATA позволяет dev-сборке работать с профилем установленного приложения
     if let Some(dir) = debug_env("DROPFORGE_DATA") {
@@ -123,6 +125,8 @@ fn text_of(value: Option<&Value>) -> String {
     }
 }
 
+/// Нормализует сырую кампанию (из глобального каталога или локальной проверки канала)
+/// в единый формат, который ожидает `snapshot_from_profile` и фронтенд.
 fn campaign_view(raw: &Value) -> Value {
     let game = raw.get("game").cloned().unwrap_or(Value::Null);
     // локальные кампании приходят уже в виде готовых дропов
@@ -642,6 +646,8 @@ fn main() {
                     "show" => {
                         if let Some(window) = app.get_webview_window("main") {
                             let _ = window.unminimize();
+                            // Windows иногда паркует свёрнутое/скрытое окно в (-32000, -32000) с размером 160x28 —
+                            // восстанавливаем нормальный размер и центрируем, чтобы окно не терялось за экраном.
                             let bad_pos = window
                                 .outer_position()
                                 .map(|p| p.x < -10000 || p.y < -10000)

@@ -1,3 +1,8 @@
+// Модуль сборки снимка состояния (`snapshot`) для фронтенда.
+// Подключается в `main.rs`: объединяет `catalog-cache.json`, `progress.json`, `settings.json`,
+// статус фарма и стрики в единый JSON, вычисляя прогресс, клейм бейджей и приоритет активной кампании.
+
+/// Возвращает текущий статус фарма или состояние простоя по умолчанию.
 fn status_value() -> Value {
     let current = STATUS.lock().unwrap().clone();
     if current.is_null() {
@@ -20,6 +25,7 @@ fn set_auth_state(state: Value) {
     *AUTH_CACHE.lock().unwrap() = Some(state);
 }
 
+/// Собирает полный снимок состояния профиля для передачи во фронтенд через `app_snapshot` и событие `state`.
 fn snapshot_from_profile() -> Value {
     let profile = profile_dir();
     let cache = read_json(profile.join("catalog-cache.json")).unwrap_or(Value::Null);
@@ -695,6 +701,8 @@ fn snapshot_from_profile() -> Value {
 }
 
 /// Минуты из тика вотчера: кампании может не быть в каталоге, но прогресс показать надо.
+/// Записывает фактический прогресс (`minutes`) от Twitch (из тика вотчера или PubSub) в `progress.json`,
+/// не позволяя счётчику откатываться назад в рамках того же `drop_id`.
 fn record_watch_progress(slug: &str, drop_id: &str, minutes: f64) {
     if slug.is_empty() || drop_id.is_empty() {
         return;
@@ -750,6 +758,7 @@ fn farm_state_path() -> PathBuf {
     profile_dir().join("farm-state.json")
 }
 
+/// Сохраняет состояние активного фарма в `farm-state.json` для автовозобновления после перезапуска приложения.
 fn save_farm_state(running: bool, game: &str, channel: &str) {
     let payload = json!({
         "running": running,
@@ -766,6 +775,7 @@ fn settings_path() -> PathBuf {
     profile_dir().join("settings.json")
 }
 
+/// Читает `settings.json` и подставляет значения по умолчанию для отсутствующих ключей.
 fn load_settings() -> Value {
     let path = settings_path();
     if let Ok(text) = std::fs::read_to_string(&path) {
