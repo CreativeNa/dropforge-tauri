@@ -171,31 +171,9 @@ fn campaign_view(raw: &Value) -> Value {
                 .iter()
                 .filter_map(|edge| edge.get("benefit"))
                 .map(|benefit| {
-                    let mut name = text_of(benefit.get("name"));
-                    let mut image = benefit.get("imageAssetURL").cloned().unwrap_or(Value::Null);
-                    let mut badge = benefit.get("badge").and_then(Value::as_bool).unwrap_or(false);
-                    // у GTAVI локальная версия тоже отдаёт «сундуки»: подменяем на реальные награды
-                    if text_of(raw.get("name")).to_lowercase().contains("gtavi") {
-                        let subs = drop.get("requiredSubs").and_then(Value::as_f64).unwrap_or(0.0) as i64;
-                        let is_badge_chest = name.to_lowercase().contains("badge") || badge;
-                        let replacement: Option<(&str, &str, bool)> = match (subs, is_badge_chest) {
-                            (1, true) => Some(("Welcome 2 Miami", "https://static-cdn.jtvnw.net/badges/v1/1c51d343-754e-4fee-a717-ec95cafb5482/3", true)),
-                            (2, true) => Some(("Scored Big", "https://static-cdn.jtvnw.net/badges/v1/2acfc5b8-7907-4b05-9b30-e211a93ffc63/3", true)),
-                            (3, true) => Some(("Bleed Miami", "https://static-cdn.jtvnw.net/badges/v1/c7b8fc7d-7ebd-46e1-8f57-cc58ce51a9d1/3", true)),
-                            (1, false) => Some(("BustedPlz", "https://static-cdn.jtvnw.net/emoticons/v2/emotesv2_fba1756b9e5f443c9725542b78f93b11/default/dark/3.0", false)),
-                            (2, false) => Some(("DinoBusted", "https://static-cdn.jtvnw.net/emoticons/v2/emotesv2_a021fa5191714969829fee79badc0756/default/dark/3.0", false)),
-                            (3, false) => Some(("SabaBusted", "https://static-cdn.jtvnw.net/emoticons/v2/emotesv2_bcdb69418a044bf982e1fed15c34ce63/default/dark/3.0", false)),
-                            _ => None,
-                        };
-                        if let Some((new_name, url, is_badge)) = replacement {
-                            name = new_name.to_string();
-                            image = json!(url);
-                            badge = is_badge;
-                        } else if subs <= 0 && (name.to_lowercase().contains("chest") || name.to_lowercase().contains("dvd")) {
-                            name = String::from("Ежедневный сундук с цепочкой");
-                            image = Value::Null;
-                        }
-                    }
+                    let name = text_of(benefit.get("name"));
+                    let image = benefit.get("imageAssetURL").cloned().unwrap_or(Value::Null);
+                    let badge = benefit.get("badge").and_then(Value::as_bool).unwrap_or(false);
                     json!({
                         "id": benefit.get("id"),
                         "name": name,
@@ -205,24 +183,8 @@ fn campaign_view(raw: &Value) -> Value {
                     })
                 })
                 .collect();
-            let first_benefit_name = benefits
-                .first()
-                .and_then(|benefit| benefit.get("name"))
-                .map(|value| text_of(Some(value)))
-                .unwrap_or_default();
-            let mut drop_name = text_of(drop.get("name"));
-            let mut drop_note = text_of(drop.get("note"));
-            if text_of(raw.get("name")).to_lowercase().contains("gtavi") {
-                let mut watch_chest = false;
-                if drop_name.to_lowercase().contains("dvd") {
-                    drop_name = String::from("Ежедневный сундук с цепочкой");
-                    drop_note = String::from("Проверяйте прогресс на Twitch");
-                    watch_chest = true;
-                }
-                if !first_benefit_name.is_empty() && !watch_chest {
-                    drop_name = first_benefit_name;
-                }
-            }
+            let drop_name = text_of(drop.get("name"));
+            let drop_note = text_of(drop.get("note"));
             json!({
                 "id": drop.get("id"),
                 "name": drop_name,

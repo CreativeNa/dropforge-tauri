@@ -147,26 +147,15 @@ fn raw_from_catalog(group: &Value, campaign: &Value) -> Value {
 
 fn raw_from_reward(campaign: &Value) -> Value {
     let groups = campaign.get("rewardGroups").and_then(Value::as_array).cloned().unwrap_or_default();
-    let mut category = groups
+    let category = groups
         .first()
         .and_then(|group| group.get("categories"))
         .and_then(Value::as_array)
         .and_then(|items| items.first())
         .cloned()
         .unwrap_or(Value::Null);
-    // у GTAVI в фиде нет категории — без неё кампания выпадала и подхватывалась как «локальная»
-    if category.is_null()
-        && text_of(campaign.get("id")) == "b7669f9e-c69c-4a9b-a3b2-36266c1bdfc0"
-    {
-        category = json!({
-            "id": "1867279146",
-            "slug": "grand-theft-auto-vi",
-            "displayName": "Grand Theft Auto VI",
-        });
-    }
 
     let mut drops = Vec::new();
-    let campaign_title = text_of(campaign.get("name")).to_lowercase();
     let mut watch_reward_ids: Vec<String> = Vec::new();
     let mut sub_reward_ids: Vec<String> = Vec::new();
     for group in &groups {
@@ -197,33 +186,11 @@ fn raw_from_reward(campaign: &Value) -> Value {
             let redemption = text_of(reward.get("redemptionURL")).to_lowercase();
             let is_badge = image_text.contains("/badges/") || redemption.contains("badge");
             let reward_name = text_of(reward.get("name"));
-            let mut final_name = reward_name.clone();
-            let mut final_image = image.clone();
-            let mut final_badge = is_badge;
-            // у GTAVI «сундуки» подписок на самом деле содержат конкретные награды
-            if campaign_title.contains("gtavi") && subs <= 0.0 && reward_name.to_lowercase().contains("dvd") {
-                final_name = String::from("Ежедневный сундук с цепочкой (1 из 6)");
-                final_image = Value::Null;
-            }            // у GTAVI «сундуки» подписок на самом деле содержат конкретные награды
-            if campaign_title.contains("gtavi") && subs > 0.0 {
-                let is_badge_chest = reward_name.to_lowercase().contains("badge");
-                let replacement: Option<(&str, &str, bool)> = match (subs as i64, is_badge_chest) {
-                    (1, true) => Some(("Welcome 2 Miami", "https://static-cdn.jtvnw.net/badges/v1/1c51d343-754e-4fee-a717-ec95cafb5482/3", true)),
-                    (2, true) => Some(("Scored Big", "https://static-cdn.jtvnw.net/badges/v1/2acfc5b8-7907-4b05-9b30-e211a93ffc63/3", true)),
-                    (3, true) => Some(("Bleed Miami", "https://static-cdn.jtvnw.net/badges/v1/c7b8fc7d-7ebd-46e1-8f57-cc58ce51a9d1/3", true)),
-                    (1, false) => Some(("BustedPlz", "https://static-cdn.jtvnw.net/emoticons/v2/emotesv2_fba1756b9e5f443c9725542b78f93b11/default/dark/3.0", false)),
-                    (2, false) => Some(("DinoBusted", "https://static-cdn.jtvnw.net/emoticons/v2/emotesv2_a021fa5191714969829fee79badc0756/default/dark/3.0", false)),
-                    (3, false) => Some(("SabaBusted", "https://static-cdn.jtvnw.net/emoticons/v2/emotesv2_bcdb69418a044bf982e1fed15c34ce63/default/dark/3.0", false)),
-                    _ => None,
-                };
-                if let Some((name, url, badge)) = replacement {
-                    final_name = name.to_string();
-                    final_image = json!(url);
-                    final_badge = badge;
-                }
-            }
-            let drop_minutes = if campaign_title.contains("gtavi") { 0.0 } else { minutes };
-            let drop_note = if campaign_title.contains("gtavi") && subs <= 0.0 { "Проверяйте прогресс на Twitch" } else { "" };
+            let final_name = reward_name.clone();
+            let final_image = image.clone();
+            let final_badge = is_badge;
+            let drop_minutes = minutes;
+            let drop_note = "";
             drops.push(json!({
                 "id": text_or_null(reward.get("id")),
                 "name": final_name,

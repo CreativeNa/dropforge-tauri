@@ -343,6 +343,11 @@ fn evolution_prereq(name: &str) -> Option<&'static str> {
         "Haunter" => Some("Gastly"),
         "Gengar" => Some("Haunter"),
         "Raichu" => Some("Pikachu"),
+        "Prinplup" => Some("Piplup"),
+        "Empoleon" => Some("Prinplup"),
+        "Golduck" => Some("Psyduck"),
+        "Slowbro" => Some("Slowpoke"),
+        "Snorlax" => Some("Munchlax"),
         _ => None,
     }
 }

@@ -355,8 +355,15 @@ fn snapshot_from_profile() -> Value {
                 if badge_name.to_lowercase().contains("iguana") {
                     continue;
                 }
-                // этот бейдж сейчас не выдаётся — не показываем мёртвую кнопку «Фармить»
-                if badge_name.to_lowercase().contains("themed poke ball") {
+                // покеболы (Great Ball / Poké Ball и т.п.) — это не чат-бейджи, а предметы коллекции
+                let lower_badge = badge_name.to_lowercase();
+                if lower_badge.contains("themed poke ball")
+                    || lower_badge == "great ball"
+                    || lower_badge == "poké ball"
+                    || lower_badge == "poke ball"
+                    || lower_badge == "ultra ball"
+                    || lower_badge == "master ball"
+                {
                     continue;
                 }
                 let drop_claimed = drop.get("isClaimed").and_then(Value::as_bool).unwrap_or(false);
@@ -372,18 +379,8 @@ fn snapshot_from_profile() -> Value {
                     .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
                     .map(|value| value.with_timezone(&chrono::Utc) <= chrono::Utc::now())
                     .unwrap_or(true);
-                // status в стороннем фиде отстаёт от реальности: Twitch открывает
-                // кампанию по времени старта, поэтому ориентируемся только на даты
-                // «финальная награда» — только для самой кампании GTA6 и не для
-                // подписочных бейджей (у них своё условие)
-                let final_reward = campaign_has_paid
-                    && (campaign_name.to_lowercase().contains("gtavi")
-                        || game_name.to_lowercase().contains("grand theft auto"));
-                let note = if final_reward && subs <= 0.0 {
-                    "финальная награда кампании: нужны все награды, включая платные"
-                } else {
-                    ""
-                };
+                let final_reward = false;
+                let note = "";
                 let prereq = evolution_prereq(&badge_name);
                 let evolution_ready = prereq
                     .map(|required| {
@@ -504,120 +501,6 @@ fn snapshot_from_profile() -> Value {
             }
         }
         let campaign_name = text_of(campaign.get("name"));
-        let is_gta = campaign_name.to_lowercase().contains("gtavi");
-        let available: Vec<Value> = progress
-            .get("availableBadges")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        if is_gta {
-            // у наградных «сундуков» в earned лежат их содержимые, поэтому считаем по именам
-            let chain_names = ["Purple Chain", "Bronze Chain", "Silver Chain", "Gold Chain", "Diamond Chain", "Miami Chain"];
-            let sub_names = ["Welcome 2 Miami", "Scored Big", "Bleed Miami", "BustedPlz", "DinoBusted", "SabaBusted"];
-            let mut chain_flags: Vec<bool> = chain_names.iter().map(|_| false).collect();
-            let mut sub_count = 0usize;
-            for entry in &earned_list {
-                if text_of(entry.get("campaignId")) != campaign_id {
-                    continue;
-                }
-                let name = text_of(entry.get("name"));
-                if let Some(index) = chain_names.iter().position(|chain| *chain == name) {
-                    chain_flags[index] = true;
-                }
-                if sub_names.iter().any(|sub| *sub == name) {
-                    sub_count += 1;
-                }
-            }
-            // точные данные из профиля: setID цепочек
-            let chain_sets = ["purple-chain", "bronze-chain", "silver-chain", "gold-chain", "diamond-chain", "miami-chain"];
-            let owned: Vec<&Value> = available
-                .iter()
-                .filter(|badge| {
-                    let set = text_of(badge.get("setID"));
-                    chain_sets.iter().any(|known| *known == set)
-                })
-                .collect();
-            if !owned.is_empty() {
-                for index in 0..chain_names.len() {
-                    chain_flags[index] = owned.iter().any(|badge| text_of(badge.get("setID")) == chain_sets[index]);
-                }
-            }
-            chests = chain_flags.iter().filter(|value| **value).count();
-            subs = sub_count;
-            let game_slug = text_of(campaign.get("game").and_then(|game| game.get("slug")));
-            let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-            let watch_days = load_settings();
-            let bucket = watch_days
-                .get("watchDays")
-                .and_then(|days| days.get(&game_slug))
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default();
-            let today_minutes = bucket.get(&today).and_then(Value::as_f64).unwrap_or(0.0);
-            let days_done = bucket.values().filter(|value| value.as_f64().unwrap_or(0.0) >= 60.0).count();
-            let mut settings_snapshot = watch_days.clone();
-            let manual_closed = settings_snapshot
-                .get("closedDays")
-                .and_then(|days| days.get(&game_slug))
-                .map(|value| text_of(Some(value)) == today)
-                .unwrap_or(false);
-            let seen_before = settings_snapshot
-                .get("chainsSeen")
-                .and_then(|days| days.get(&game_slug))
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0) as usize;
-            let day_closed = manual_closed || today_minutes >= 60.0 || chests > seen_before;
-            // пишем настройки только когда число цепочек реально изменилось:
-            // иначе каждый снимок перезаписывает settings.json и зацикливает опрос UI
-            if chests != seen_before {
-                if let Some(root) = settings_snapshot.as_object_mut() {
-                    let seen = root.entry("chainsSeen").or_insert_with(|| json!({}));
-                    if let Some(map) = seen.as_object_mut() {
-                        map.insert(game_slug.clone(), json!(chests));
-                    }
-                    let _ = save_settings(&settings_snapshot);
-                }
-            }
-            // Twitch не отдаёт цепочки в API — разрешаем отметить вручную
-            let manual = load_settings()
-                .get("gtaChains")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0)
-                .clamp(0.0, 6.0) as usize;
-            if manual > chests {
-                chests = manual;
-                for index in 0..chain_flags.len() {
-                    chain_flags[index] = index < manual;
-                }
-            }
-            let mut chains: Vec<Value> = Vec::new();
-            for (index, name) in chain_names.iter().enumerate() {
-                let image = available
-                    .iter()
-                    .find(|badge| text_of(badge.get("setID")) == chain_sets[index])
-                    .and_then(|badge| badge.get("imageURL"))
-                    .cloned()
-                    .unwrap_or(Value::Null);
-                chains.push(json!({ "name": name, "earned": chain_flags[index], "imageUrl": image }));
-            }
-            collections.push(json!({
-                "campaignId": campaign_id,
-                "campaign": campaign_name,
-                "gameSlug": campaign.get("game").and_then(|game| game.get("slug")),
-                "chests": chests,
-                "chestsTotal": 6,
-                "subs": subs,
-                "subsTotal": 6,
-                "finalEarned": final_earned,
-                "chains": chains,
-                "earnedNames": campaign_earned_names,
-                "todayMinutes": today_minutes,
-                "daysDone": days_done,
-                "dayClosed": day_closed,
-                "gtaDay": watch_days.get("gtaDay").cloned().unwrap_or(Value::Null),
-            }));
-            continue;
-        }
         let mut chains: Vec<Value> = Vec::new();
         let _ = &mut chains;
         collections.push(json!({
@@ -831,30 +714,6 @@ fn save_settings(value: &Value) -> Result<(), String> {
         serde_json::to_string_pretty(value).map_err(|error| error.to_string())?,
     )
     .map_err(|error| error.to_string())
-}
-
-/// Сколько минут в какой день смотрели категорию — для оценки следующей цепочки.
-/// Сессия «дня» GTA: стартует вручную, копит 60 минут и закрывается.
-fn bump_gta_day(slug: &str, minutes: f64) {
-    if slug != "grand-theft-auto-vi" && slug != "local:bratishkinoff" {
-        return;
-    }
-    let mut settings = load_settings();
-    let Some(root) = settings.as_object_mut() else { return };
-    let day = root.entry("gtaDay").or_insert_with(|| json!({}));
-    let Some(day) = day.as_object_mut() else { return };
-    if day.get("startedAt").and_then(Value::as_str).is_none() {
-        return;
-    }
-    if day.get("completedAt").and_then(Value::as_str).is_some() {
-        return;
-    }
-    let watched = day.get("watched").and_then(Value::as_f64).unwrap_or(0.0) + minutes;
-    day.insert("watched".into(), json!(watched.min(600.0)));
-    if watched >= 60.0 {
-        day.insert("completedAt".into(), json!(chrono::Utc::now().to_rfc3339()));
-    }
-    let _ = save_settings(&settings);
 }
 
 fn record_watch_minute(slug: &str, minutes: f64) {

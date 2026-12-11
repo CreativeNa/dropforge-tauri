@@ -326,27 +326,6 @@ fn pick_channel(token: &str, slug: &str) -> Option<(String, String)> {
         let id = channel_id_by_login(login)?;
         return Some((id, login.to_string()));
     }
-    // до 2 декабря у GTA VI приоритет — канал bratishkinoff, если он в эфире
-    if slug == "grand-theft-auto-vi" {
-        let deadline = chrono::DateTime::parse_from_rfc3339("2026-12-02T00:00:00Z")
-            .map(|value| value.with_timezone(&chrono::Utc))
-            .ok();
-        let now = chrono::Utc::now();
-        if deadline.map(|value| now < value).unwrap_or(false) {
-            let query = "query($login:String!){user(login:$login){id stream{id}}}";
-            if let Some(response) = gql_raw(token, query, json!({ "login": "bratishkinoff" })) {
-                let user = response.get("data").and_then(|data| data.get("user"));
-                let live = user
-                    .and_then(|user| user.get("stream"))
-                    .map(|stream| !stream.is_null())
-                    .unwrap_or(false);
-                let id = text_of(user.and_then(|user| user.get("id")));
-                if live && !id.is_empty() {
-                    return Some((id, String::from("bratishkinoff")));
-                }
-            }
-        }
-    }
     // кампания, ограниченная списком каналов: берём первый из разрешённых
     let restricted = has_allowed_channels(slug);
     if let Some(found) = allowed_channel_for(token, slug) {
@@ -593,7 +572,6 @@ fn start_miner_on(app: Option<tauri::AppHandle>, slug: &str, preferred: Option<&
                         }
                         // прогресс: обновляем минуты и отдаём снимок в UI
                         record_watch_minute(&slug_owned, 1.0);
-                        bump_gta_day(&slug_owned, 1.0);
                         if progress_refresh_due() {
                             let _ = refresh_progress();
                         }

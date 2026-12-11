@@ -538,7 +538,6 @@ function liveProgress() {
     ? { required: Number(active.requiredMinutes), base: Number(liveWatch.currentMinutes), at: Date.parse(liveWatch.at) }
     : null;
   const percent = active ? Math.round(Math.min(1, active.progress) * 100) : 0;
-  const nextChainName = (collection?.chains ?? []).find((chain) => !chain.earned)?.name ?? '';
 
   return `
   <div class="live-card" data-action="open-game" data-slug="${esc(campaign.game.slug)}" role="button" tabindex="0" title="Открыть карточку игры">
@@ -560,17 +559,15 @@ function liveProgress() {
     <div class="live-drop">
       <div class="live-drop-title">
         ${active.benefits?.[0]?.imageUrl ? `<img class="live-drop-art" src="${esc(active.benefits[0].imageUrl)}" alt="" loading="lazy" data-fallback />` : ''}
-        <div class="live-drop-name" title="${esc(collection ? `Ежедневный сундук · цепочек ${collection.chests}/${collection.chestsTotal}` : active.name)}">${esc(collection ? `Ежедневный сундук · цепочек ${collection.chests}/${collection.chestsTotal}` : active.name)}</div>
+        <div class="live-drop-name" title="${esc(active.name)}">${esc(active.name)}</div>
       </div>
-      ${collection ? '' : `<div class="bar ${active.isClaimed ? 'ok' : ''}"><i style="width:${percent}%"></i></div>`}
+      <div class="bar ${active.isClaimed ? 'ok' : ''}"><i style="width:${percent}%"></i></div>
       <div class="live-row">
-        <span class="live-minutes"${collection ? '' : ' id="live-minutes"'}>${collection ? `цепочки ${collection.chests}/${collection.chestsTotal} · подписки ${collection.subs}/${collection.subsTotal}` : `${Math.floor(watchedNow)}/${active.requiredMinutes} мин`}</span>
-        ${collection ? '' : `<span class="live-percent">${percent}%</span>`}
+        <span class="live-minutes" id="live-minutes">${Math.floor(watchedNow)}/${active.requiredMinutes} мин</span>
+        <span class="live-percent">${percent}%</span>
       </div>
       <div class="live-row">
-        <span class="live-left" id="live-remaining">${collection
-          ? (nextChainName ? `следующая цепочка: ${esc(nextChainName)}` : 'все цепочки получены')
-          : (remaining > 0 ? `ещё ~${formatMinutes(Math.max(1, Math.floor(remaining)))}` : 'готово к получению')}</span>
+        <span class="live-left" id="live-remaining">${remaining > 0 ? `ещё ~${formatMinutes(Math.max(1, Math.floor(remaining)))}` : 'готово к получению'}</span>
         <span class="live-left">${campaign.endsAt ? 'до ' + formatDate(campaign.endsAt) : ''}</span>
       </div>
     </div>`
@@ -937,38 +934,10 @@ function sheet() {
   </aside>`;
 }
 
-function renderGtaDay(collection) {
-  const day = collection.gtaDay ?? {};
-  const watched = Math.round(Number(day.watched ?? 0));
-  const started = day.startedAt;
-  const completed = day.completedAt;
-  const nextAt = completed ? new Date(completed).getTime() + 24 * 60 * 60 * 1000 : 0;
-  const now = Date.now();
-  if (started && !completed && watched < 60) {
-    return `<div style="margin-top:6px">Идёт день: ${watched}/60 мин · следующий сундук откроется через 24 часа после закрытия</div>`;
-  }
-  if (completed && nextAt > now) {
-    const left = Math.ceil((nextAt - now) / 60000);
-    const hours = Math.floor(left / 60);
-    const mins = left % 60;
-    return `<div style="margin-top:6px">Сундук дня получен · следующий день через ${hours} ч ${mins} мин <button class="btn-ghost small" data-action="gta-start-day">Начать раньше</button></div>`;
-  }
-  return `<div style="margin-top:6px">Доступен следующий день для просмотра — <button class="btn-primary small" data-action="gta-start-day">Начать день</button> · отсчёт пойдёт с этого момента</div>`;
-}
-
 function campaignBlock(campaign) {
   const collection = (state.snapshot.collections ?? []).find((item) => item.campaignId === campaign.id);
-  const isGta = /gtavi/i.test(campaign.name ?? '');
   const isPaidDrop = (drop) => Number(drop.requiredSubs ?? 0) > 0 || Number(drop.requiredMinutes ?? 0) <= 0;
-  const watchDrops = campaign.drops
-    .filter((drop) => !isPaidDrop(drop))
-    .map((drop) => {
-      if (isGta && /сундук/i.test(drop.name ?? '')) {
-        const done = Number(collection?.chests ?? 0);
-        return { ...drop, name: `Ежедневный сундук с цепочкой · получено ${done} из 6`, note: 'Проверяйте прогресс на Twitch' };
-      }
-      return drop;
-    });
+  const watchDrops = campaign.drops.filter((drop) => !isPaidDrop(drop));
   const subDrops = campaign.drops
     .filter((drop) => isPaidDrop(drop))
     .map((drop) => ({
@@ -999,12 +968,6 @@ function campaignBlock(campaign) {
   const collectionNote = collection
     ? `<div class="campaign-note">
         <div>Коллекция: сундуки ${collection.chests}/${collection.chestsTotal} · подписки ${collection.subs}/${collection.subsTotal} · финальная награда: ${collection.finalEarned ? 'получена' : 'нет'}</div>
-        ${collection.gtaDay !== undefined ? renderGtaDay(collection) : ''}
-        ${collection.chains?.length
-          ? `<div style="margin-top:8px;display:flex;gap:12px;flex-wrap:wrap">${collection.chains
-              .map((chain) => `<span style="display:inline-flex;align-items:center;gap:6px;opacity:${chain.earned ? 1 : 0.4}">${chain.imageUrl ? `<img src="${esc(chain.imageUrl)}" alt="" style="width:22px;height:22px" />` : (chain.earned ? '✔' : '✖')} ${esc(chain.name)}</span>`)
-              .join('')}</div>`
-          : ''}
       </div>`
     : '';
   return `
@@ -2179,43 +2142,6 @@ const actions = {
     } catch (error) {
       toast('Отчёт: ' + error.message, 'error');
     }
-  },
-
-  async 'gta-start-day'() {
-    const now = new Date().toISOString();
-    const snapshot = await api.saveSettings({ gtaDay: { startedAt: now, watched: 0, completedAt: null } });
-    if (snapshot?.ready) applySnapshot(snapshot);
-    render();
-    // приоритет: Bratishkinoff до 2 декабря, иначе обычный автофарм категории
-    const local = await api.farmGame('local:bratishkinoff');
-    let resultSnap = local;
-    if (!local?.status?.running) {
-      const fallback = await api.farmGame('grand-theft-auto-vi');
-      if (fallback?.ready) resultSnap = fallback;
-    }
-    if (resultSnap?.ready) applySnapshot(resultSnap);
-    render();
-  },
-
-  async 'close-day'() {
-    const collection = (state.snapshot?.collections ?? []).find((item) => item.chains?.length);
-    const slug = collection?.gameSlug ?? 'grand-theft-auto-vi';
-    const today = new Date().toISOString().slice(0, 10);
-    const closed = { ...(state.snapshot?.settings?.closedDays ?? {}) };
-    closed[slug] = today;
-    delete closed['undefined'];
-    const snapshot = await api.saveSettings({ closedDays: closed });
-    if (snapshot?.ready) applySnapshot(snapshot);
-    render();
-  },
-
-  async 'gta-chains'(target) {
-    const delta = Number(target?.dataset?.delta ?? 0);
-    const current = (state.snapshot?.collections ?? []).find((item) => item.chains?.length);
-    const value = Math.max(0, Math.min(6, Number(current?.chests ?? 0) + delta));
-    const snapshot = await api.saveSettings({ gtaChains: value });
-    if (snapshot?.ready) applySnapshot(snapshot);
-    render();
   },
 
   async 'open-url'(target) {

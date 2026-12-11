@@ -143,6 +143,17 @@ fn game_has_unclaimed_watch_drops(slug: &str) -> bool {
     let Some(campaigns) = snapshot.get("campaigns").and_then(Value::as_array) else {
         return false;
     };
+    let progress = read_json(progress_path()).unwrap_or(Value::Null);
+    let mut owned: std::collections::HashSet<String> = progress
+        .get("availableBadges")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().map(|item| text_of(item.get("title"))).collect())
+        .unwrap_or_default();
+    if let Some(items) = progress.get("earnedRewards").and_then(Value::as_array) {
+        for item in items {
+            owned.insert(text_of(item.get("name")));
+        }
+    }
     for campaign in campaigns {
         if campaign.get("expired").and_then(Value::as_bool).unwrap_or(false) {
             continue;
@@ -156,6 +167,12 @@ fn game_has_unclaimed_watch_drops(slug: &str) -> bool {
             let required = drop.get("requiredMinutes").and_then(Value::as_f64).unwrap_or(0.0);
             let current = drop.get("currentMinutes").and_then(Value::as_f64).unwrap_or(0.0);
             let claimed = drop.get("isClaimed").and_then(Value::as_bool).unwrap_or(false);
+            let name = text_of(drop.get("name"));
+            if let Some(req_badge) = evolution_prereq(&name) {
+                if !owned.contains(req_badge) {
+                    continue;
+                }
+            }
             if subs <= 0.0 && required > 0.0 && !claimed && current < required {
                 return true;
             }
