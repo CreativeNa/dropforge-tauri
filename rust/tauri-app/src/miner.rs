@@ -124,6 +124,19 @@ fn start_pubsub(app: tauri::AppHandle, state: &MinerState, token: String, user_i
                                     .unwrap_or(0.0),
                             );
                             let _ = handle.emit("state", snapshot_from_profile());
+                        } else {
+                            // sitewide-покеболы значков чата Pokémon: у них нет
+                            // кампании в каталоге, прогресс приходит только сюда
+                            pokemon_record_ball(
+                                &drop_id,
+                                data.get("current_progress_min")
+                                    .and_then(Value::as_f64)
+                                    .unwrap_or(0.0),
+                                data.get("required_progress_min")
+                                    .and_then(Value::as_f64)
+                                    .unwrap_or(0.0),
+                            );
+                            let _ = handle.emit("state", snapshot_from_profile());
                         }
                     }
                     if kind != "viewcount" {

@@ -293,6 +293,7 @@ include!("streaks_sessions.rs");
 include!("miner.rs");
 include!("logging.rs");
 include!("snapshot.rs");
+include!("pokemon.rs");
 include!("commands.rs");
 
 fn main() {
@@ -775,7 +776,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{campaign_ends_at, prune_cached_campaigns, text_of, tray_tooltip_text, write_atomic, CACHE_MAX_CAMPAIGNS};
+    use super::{campaign_ends_at, pokemon_days_after, prune_cached_campaigns, text_of, tray_tooltip_text, write_atomic, CACHE_MAX_CAMPAIGNS};
     use serde_json::json;
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
@@ -914,5 +915,22 @@ mod tests {
         assert_eq!(idle, "DropForge — простой · проверок ещё не было");
         let idle = tray_tooltip_text(false, "", "", 0.0, Some(12), &json!({}));
         assert_eq!(idle, "DropForge — простой · проверка 12 с назад");
+    }
+
+    #[test]
+    fn pokemon_day_counts_once_per_day_and_only_when_fully_watched() {
+        let mut days = pokemon_days_after(&[], "2026-12-11", 20.0, 20.0);
+        assert_eq!(days, vec!["2026-12-11"]);
+
+        // второй досмотр в тот же день прогресс не двигает
+        days = pokemon_days_after(&days, "2026-12-11", 20.0, 20.0);
+        assert_eq!(days.len(), 1);
+
+        // недосмотр день не закрывает
+        days = pokemon_days_after(&days, "2026-12-12", 4.0, 20.0);
+        assert_eq!(days, vec!["2026-12-11"]);
+
+        days = pokemon_days_after(&days, "2026-12-12", 20.0, 20.0);
+        assert_eq!(days, vec!["2026-12-11", "2026-12-12"]);
     }
 }

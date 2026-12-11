@@ -690,6 +690,7 @@ fn snapshot_from_profile() -> Value {
         "campaigns": campaigns,
         "logs": LOGS.lock().unwrap().clone(),
         "badges": badges,
+        "pokemon": pokemon_view(),
         "collections": collections,
         "watch": progress.get("watch").cloned().unwrap_or(Value::Null),
         "legacy": legacy_state(),

@@ -1127,6 +1127,30 @@ function badgeRow(badge) {
 
 function badgesView() {
   const badges = state.snapshot?.badges ?? [];
+  const pokemon = state.snapshot?.pokemon ?? null;
+  const balls = pokemon?.balls ?? [];
+  const pokemonBlock = balls.length
+    ? `<section class="campaign">
+        <div class="campaign-head">
+          <div class="campaign-name">Значки чата Pokémon · Winter Drops Fest</div>
+          <div class="campaign-time">${pokemon?.until ? 'до ' + new Date(pokemon.until).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }) : ''}</div>
+        </div>
+        ${balls
+          .map(
+            (ball, index) => `
+          <div class="row">
+            <div>
+              <div class="row-label">Покебол ${index + 1}${ball.done ? ' · открыт' : ''}</div>
+              <div class="row-hint">день ${ball.days}/${ball.daysNeeded} · ${Math.round(Number(ball.minutes) || 0)}/${Math.round(Number(ball.required) || 0)} мин сегодня${
+                ball.today ? ' · день закрыт' : ' · нужно 20 минут в день'
+              }</div>
+            </div>
+          </div>`,
+          )
+          .join('')}
+        <div class="row-hint" style="padding:0 12px 10px">Покеболы за просмотр открываются сами. Псайдак, Слоупок и Манчлакс — только за подписку.</div>
+      </section>`
+    : '';
   const free = badges.filter((badge) => !badge.paid);
   const paid = badges.filter((badge) => badge.paid);
   const group = (title, items) =>
@@ -1142,6 +1166,7 @@ function badgesView() {
   const claimedCount = badges.filter((badge) => badge.claimed).length;
   const freeLeft = free.filter((badge) => badge.available && !badge.claimed).length;
   return `
+  ${pokemonBlock}
   ${
     badges.length
       ? group('Бесплатные', free) + group('Платные', paid)
