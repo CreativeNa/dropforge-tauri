@@ -35,6 +35,11 @@ fn pokemon_record_ball(drop_id: &str, current: f64, required: f64) {
     if drop_id.is_empty() {
         return;
     }
+    // дропы обычных кампаний считает каталог — здесь только sitewide-покеболы,
+    // которых в каталоге нет
+    if known_global_drop(drop_id) {
+        return;
+    }
     // покеболы — единственные sitewide-дропы на 20 минут; подписки и прочее
     // сюда не попадают
     if (required - POKEMON_BALL_MINUTES).abs() > 0.5 {
