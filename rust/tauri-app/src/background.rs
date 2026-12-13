@@ -128,6 +128,18 @@ fn first_badge_target() -> Option<(String, String)> {
         if slug.is_empty() {
             continue;
         }
+        // Автофарм для любых кампаний Pokémon (текущих и будущих) отключён.
+        let slug_l = slug.to_lowercase();
+        let game_l = text_of(badge.get("game")).to_lowercase();
+        let campaign_l = text_of(badge.get("campaign")).to_lowercase();
+        if slug_l.contains("pokemon")
+            || game_l.contains("pokemon")
+            || game_l.contains("pokémon")
+            || campaign_l.contains("pokemon")
+            || campaign_l.contains("pokémon")
+        {
+            continue;
+        }
         let name = text_of(badge.get("name"));
         return Some((slug, name));
     }
