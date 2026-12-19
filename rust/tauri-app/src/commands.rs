@@ -72,7 +72,7 @@ fn games_select_only(slugs: Vec<String>) -> Value {
 }
 
 #[tauri::command]
-fn farm_game(slug: String) -> Value {
+fn farm_game(app: tauri::AppHandle, slug: String) -> Value {
     log_info(format!("Фарм: выбран канал/игра {slug}"));
     let mut settings = load_settings();
     let games = settings_games();
@@ -83,7 +83,11 @@ fn farm_game(slug: String) -> Value {
     *STOPPING.lock().unwrap() = false;
     *GAMES.lock().unwrap() = vec![slug.clone()];
     *GAME_INDEX.lock().unwrap() = 0;
-    let _ = start_miner(None, &slug);
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let _ = start_miner(Some(handle.clone()), &slug);
+        let _ = handle.emit("state", snapshot_from_profile());
+    });
     snapshot_from_profile()
 }
 
@@ -100,9 +104,13 @@ fn farm_clear() -> Value {
 }
 
 #[tauri::command]
-fn farm_skip() -> Value {
+fn farm_skip(app: tauri::AppHandle) -> Value {
     log_info("Фарм: пропуск текущей игры");
-    advance_game(None);
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        advance_game(Some(handle.clone()));
+        let _ = handle.emit("state", snapshot_from_profile());
+    });
     snapshot_from_profile()
 }
 
