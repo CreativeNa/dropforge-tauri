@@ -292,7 +292,42 @@ fn allowed_channel_for(token: &str, slug: &str) -> Option<(String, String)> {
             }
         }
     }
-    // проверяем живость пачками по 20: у Twitch нет массового фильтра по списку каналов
+    // Сначала быстро проверяем пачками по 100 через Helix /streams (1 запрос ≈ 0.3 с вместо десятков GQL).
+    let client_id = auth_client_id();
+    let stale: Vec<String> = STALE_CHANNELS.lock().unwrap().clone();
+    for chunk in candidates.chunks(100) {
+        let mut url = String::from("https://api.twitch.tv/helix/streams?first=100");
+        for (id, _) in chunk {
+            url.push_str("&user_id=");
+            url.push_str(id);
+        }
+        let Ok(response) = shared_http_agent()
+            .get(&url)
+            .header("Client-Id", &client_id)
+            .header("Authorization", &format!("Bearer {token}"))
+            .call()
+        else {
+            break;
+        };
+        let Ok(body) = response.into_body().read_json::<Value>() else {
+            break;
+        };
+        if let Some(streams) = body.get("data").and_then(Value::as_array) {
+            for stream in streams {
+                let id = text_of(stream.get("user_id"));
+                let login = text_of(stream.get("user_login"));
+                if !id.is_empty()
+                    && !login.is_empty()
+                    && !stale.iter().any(|s| s.eq_ignore_ascii_case(&login))
+                {
+                    return Some((id, login));
+                }
+            }
+            continue;
+        }
+        break;
+    }
+    // Фолбэк через GQL пачками по 20, если Helix недоступен
     for chunk in candidates.chunks(20) {
         let mut query = String::from("query {");
         for (index, (_, login)) in chunk.iter().enumerate() {
