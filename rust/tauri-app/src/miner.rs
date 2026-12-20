@@ -249,25 +249,35 @@ fn gql_raw(token: &str, query: &str, variables: Value) -> Option<Value> {
 fn has_allowed_channels(slug: &str) -> bool {
     let Some(cache) = read_json(profile_dir().join("catalog-cache.json")) else { return false };
     let campaigns = cache.get("campaigns").and_then(Value::as_array).cloned().unwrap_or_default();
-    campaigns.iter().any(|campaign| {
+    let mut has_restricted = false;
+    let mut has_open = false;
+    for campaign in &campaigns {
         let game_slug = campaign.get("game").and_then(|game| game.get("slug")).map(|value| text_of(Some(value))).unwrap_or_default();
         if game_slug != slug {
-            return false;
+            continue;
         }
-        campaign
+        let restricted = campaign
             .get("allow")
             .and_then(|allow| allow.get("channels"))
             .and_then(Value::as_array)
             .map(|channels| !channels.is_empty())
-            .unwrap_or(false)
-    })
+            .unwrap_or(false);
+        if restricted {
+            has_restricted = true;
+        } else {
+            has_open = true;
+        }
+    }
+    // Если у игры есть открытая кампания (как бейдж для всей категории), не блокируем фолбэк на общий каталог.
+    has_restricted && !has_open
 }
 
-/// Канал из списка разрешённых, который сейчас реально в эфире.
+/// Канал из списка разрешённых, который сейчас реально в эфире И стримит именно эту игру.
 fn allowed_channel_for(token: &str, slug: &str) -> Option<(String, String)> {
     let cache = read_json(profile_dir().join("catalog-cache.json"))?;
     let campaigns = cache.get("campaigns").and_then(Value::as_array)?;
     let mut candidates: Vec<(String, String)> = Vec::new();
+    let mut target_game_id = String::new();
     for campaign in campaigns {
         let game_slug = campaign
             .get("game")
@@ -276,6 +286,13 @@ fn allowed_channel_for(token: &str, slug: &str) -> Option<(String, String)> {
             .unwrap_or_default();
         if game_slug != slug {
             continue;
+        }
+        if target_game_id.is_empty() {
+            target_game_id = campaign
+                .get("game")
+                .and_then(|game| game.get("id"))
+                .map(|value| text_of(Some(value)))
+                .unwrap_or_default();
         }
         let Some(channels) = campaign
             .get("allow")
@@ -293,6 +310,7 @@ fn allowed_channel_for(token: &str, slug: &str) -> Option<(String, String)> {
         }
     }
     // Сначала быстро проверяем пачками по 100 через Helix /streams (1 запрос ≈ 0.3 с вместо десятков GQL).
+    // Фильтруем по `game_id`, иначе попадётся стример из allowlist, который сейчас играет в другую игру.
     let client_id = auth_client_id();
     let stale: Vec<String> = STALE_CHANNELS.lock().unwrap().clone();
     for chunk in candidates.chunks(100) {
@@ -314,6 +332,9 @@ fn allowed_channel_for(token: &str, slug: &str) -> Option<(String, String)> {
         };
         if let Some(streams) = body.get("data").and_then(Value::as_array) {
             for stream in streams {
+                if !target_game_id.is_empty() && text_of(stream.get("game_id")) != target_game_id {
+                    continue;
+                }
                 let id = text_of(stream.get("user_id"));
                 let login = text_of(stream.get("user_login"));
                 if !id.is_empty()
@@ -361,14 +382,10 @@ fn pick_channel(token: &str, slug: &str) -> Option<(String, String)> {
         let id = channel_id_by_login(login)?;
         return Some((id, login.to_string()));
     }
-    // кампания, ограниченная списком каналов: берём первый из разрешённых
-    let restricted = has_allowed_channels(slug);
-    if let Some(found) = allowed_channel_for(token, slug) {
-        return Some(found);
-    }
-    // если список есть, но никто не в эфире — чужие каналы не помогут: прогресс не засчитают
-    if restricted {
-        return None;
+    // Если у игры только allowlist-кампании (нет открытых кампаний на всю категорию) —
+    // ищем только среди разрешённых каналов. Иначе сразу идём в каталог игры с DROPS_ENABLED.
+    if has_allowed_channels(slug) {
+        return allowed_channel_for(token, slug);
     }
     // сначала ищем каналы с включёнными Drops, затем любые живые в категории:
     // у кампаний-наград (QUEST_REWARD) фильтр DROPS_ENABLED часто не выставлен
